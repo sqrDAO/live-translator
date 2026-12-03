@@ -91,6 +91,13 @@ export async function mintEphemeralToken(input: MintEphemeralTokenInput): Promis
   }
 
   const body = (await response.json()) as Record<string, unknown>
+  // TEMPORARY (ADR-001 probe): the response shape, never the values.
+  const shape = (value: unknown, path: string, out: string[]): string[] => {
+    if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) shape(v, path ? `${path}.${k}` : k, out)
+    else out.push(`${path}=${typeof value === 'string' ? `${value.slice(0, 5)}…(${value.length})` : JSON.stringify(value)}`)
+    return out
+  }
+  console.log('[token] client secret response shape:', shape(body, '', []).join(' '))
   const { token, expiresAt } = readSecret(body ?? {})
   if (!token) throw new Error('client secret response contained no secret')
   if (token === input.apiKey) throw new Error('client secret response echoed the API key; refusing to return it')
