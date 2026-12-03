@@ -2,17 +2,15 @@
  * Chinese evidence shared by the packs that include Chinese. Internal: each
  * pack's detector decides what to do with the text that is not Han.
  *
- * The packs interpret Mandarin speech and write Simplified Chinese, under the
- * tag `'zh'`. Traditional output would need its own tag and clause, not a
- * flag on these packs: the clause is pinned into every minted token.
+ * The packs interpret Mandarin speech and expect Simplified Chinese, under
+ * the tag `'zh'`. Gemini was told "Simplified only" in its prompt; the OpenAI
+ * translation model takes no prompt, so which script `zh` output uses is
+ * unverified (ADR-001: probe it before a Chinese feed goes live).
  */
 
 import type { LangTag } from './types.js'
 
 export const ZH: LangTag = 'zh'
-
-/** Pinned into every token a Chinese pack mints; its wording is load-bearing. */
-export const SIMPLIFIED_CLAUSE = 'Write Chinese in Simplified characters only, never Traditional.'
 
 const HAN = /\p{Script=Han}/gu
 const LATIN_WORD = /\p{Script=Latin}+/gu

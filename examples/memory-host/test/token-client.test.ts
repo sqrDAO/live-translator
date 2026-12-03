@@ -23,42 +23,36 @@ function recorder(status = 200) {
 }
 
 describe('createMintToken', () => {
-  it('sends the pair, direction and context with every mint, reconnects included', async () => {
+  it('sends the pair with every mint, reconnects included', async () => {
     const { deps, bodies, headers } = recorder()
-    const mint = createMintToken({ pair: 'en-vi', speakerLang: 'vi', context: { glossary: ['Messi'] } }, deps)
+    const mint = createMintToken({ pair: 'en-vi' }, deps)
     await mint('en')
     await mint('en')
 
     expect(bodies).toEqual([
-      { pair: 'en-vi', speakerLang: 'vi', context: { glossary: ['Messi'] }, target: 'en' },
-      { pair: 'en-vi', speakerLang: 'vi', context: { glossary: ['Messi'] }, target: 'en' },
+      { pair: 'en-vi', target: 'en' },
+      { pair: 'en-vi', target: 'en' },
     ])
     expect(headers[0]!['authorization']).toBe('Bearer id-token')
   })
 
-  it("keeps a run's settings when a late mint lands after the next run is built", async () => {
+  it("keeps a run's pair when a late mint lands after the next run is built", async () => {
     // restartIfRunning(): the old engine is still tearing down — and may still
-    // reconnect — when the new one is built with the edited details.
+    // reconnect — when the new one is built with another pair.
     const { deps, bodies } = recorder()
-    const context = { glossary: ['Messi'] }
-    const oldRun = createMintToken({ pair: 'en-vi', speakerLang: null, context }, deps)
-    context.glossary.push('edited after start')
-    const newRun = createMintToken({ pair: 'en-zh', speakerLang: 'en', context: { glossary: ['Álvarez'] } }, deps)
+    const request = { pair: 'en-vi' }
+    const oldRun = createMintToken(request, deps)
+    request.pair = 'edited after start'
+    const newRun = createMintToken({ pair: 'en-zh' }, deps)
     await newRun('zh')
     await oldRun('vi')
 
-    expect(bodies[1]).toEqual({ pair: 'en-vi', context: { glossary: ['Messi'] }, target: 'vi' })
-  })
-
-  it('omits Auto and an absent context rather than sending nulls', async () => {
-    const { deps, bodies } = recorder()
-    await createMintToken({ pair: 'en-vi', speakerLang: null, context: null }, deps)('vi')
-    expect(bodies[0]).toEqual({ pair: 'en-vi', target: 'vi' })
+    expect(bodies[1]).toEqual({ pair: 'en-vi', target: 'vi' })
   })
 
   it('reports a refused caller and throws', async () => {
     const r = recorder(403)
-    await expect(createMintToken({ pair: 'en-vi', speakerLang: null, context: null }, r.deps)('vi')).rejects.toThrow(/403/)
+    await expect(createMintToken({ pair: 'en-vi' }, r.deps)('vi')).rejects.toThrow(/403/)
     expect(r.unauthorized()).toBe(1)
   })
 })

@@ -3,14 +3,17 @@
 A host-agnostic **live speech translation engine**: browser audio in, merged
 bilingual utterances out.
 
-It opens two Google Gemini Live sessions over WebSocket (one per target
-language, both fed the same audio), reconciles their incremental transcripts
+It opens two OpenAI realtime translation sessions (`gpt-realtime-translate`)
+over WebRTC (one per target language, both fed the same gated audio track),
+reconciles their incremental transcripts
 into utterances, and hands each utterance to whatever the host wants to do with
 it. It asserts **nothing** about storage, identity, or the surface the text
 appears on.
 
 This is a port of a working, event-proven implementation — two live conference
-days in two cities and roughly twenty defect-driven revisions. Almost every
+days in two cities and roughly twenty defect-driven revisions, on Gemini Live.
+It moved to OpenAI on 2026-12-03 (see “The OpenAI switch” below); the
+protocol layer is new and not yet rehearsed, the layers above it are not. Almost every
 constant and every counter-intuitive branch exists because a real room broke
 without it; the comments that explain them are the incident history and are
 load-bearing.
@@ -28,11 +31,11 @@ load-bearing.
 | --- | --- |
 | Microphone capture, resampling, PCM16, chunking | Where published utterances go |
 | Voice activity detection and the privacy gate | Who is allowed to publish |
-| Gemini Live session config and prompt construction | Authentication and authorization |
-| WebSocket transport, reconnect, session resumption | Persistence, retention, deletion policy |
+| Translation session config | Authentication and authorization |
+| WebRTC transport, reconnect, session rotation | Persistence, retention, deletion policy |
 | Transcript merge, turn coordination, source-language decision | Rendering |
 | Write throttling and coalescing | Restart policy after a dead feed |
-| Latency measurement | Programme/event context to prime the model with |
+| Latency measurement | |
 
 The engine decides **when** to write — throttling, coalescing and ordering stay
 in the engine. The host decides **where** and **whether**.
@@ -75,7 +78,11 @@ language pair needs a different one.
 | --- | --- | --- |
 | `@sqrdao/live-translate/lang/en-vi` | English ⇄ Vietnamese | the production pack |
 | `@sqrdao/live-translate/lang/en-zh` | English ⇄ Chinese | Mandarin speech, Simplified output (`'zh'`) |
-| `@sqrdao/live-translate/lang/vi-zh` | Vietnamese ⇄ Chinese | Mandarin speech, Simplified output (`'zh'`); **declare VI→ZH for Vietnamese speakers** — in Auto the model answers Vietnamese speech in English (probed 2026-09-29), and that translation is dropped |
+| `@sqrdao/live-translate/lang/vi-zh` | Vietnamese ⇄ Chinese | Mandarin speech, Simplified output (`'zh'`); on Gemini, Vietnamese speech in Auto came back in English (probed 2026-09-29) and only a declared VI→ZH fixed it. Declaring no longer reaches the OpenAI model: **re-probe before a VI/ZH feed** |
+
+Chinese output is expected in Simplified script under `'zh'`. Gemini was
+told so in its prompt; the OpenAI model takes no prompt, so the script it
+writes is unverified until probed.
 
 Each bundled pack also carries `detectOutput`, a translation classifier that
 knows all three bundled languages. A translation it places in any language but
@@ -91,11 +98,12 @@ time; a host picks the pack per feed.
 type MintToken = (target: LangTag) => Promise<TokenGrant>  // { token, sessionConfig }
 ```
 
-The host's own endpoint. **The engine never sees an API key.** Every reconnect
-calls this again, because Gemini ephemeral tokens are `uses: 1`.
+The host's own endpoint, returning a short-lived OpenAI client secret. **The
+engine never sees an API key.** Every reconnect calls this again.
 
-A fourth, optional seam — `createSocket?: (url) => WebSocket` — defaults to the
-real constructor; the test suite replaces it.
+Two optional seams — `createChannel?: ({ token, track }) => RealtimeChannel`
+(defaults to a WebRTC session) and `audioFeed?: AudioFeed` (defaults to a
+`PcmTrackFeed`) — are what the test suite replaces.
 
 ## Quickstart
 
@@ -124,13 +132,12 @@ On the server (Node only, `@sqrdao/live-translate/server`):
 import { mintSessionToken } from '@sqrdao/live-translate/server'
 import { enVi } from '@sqrdao/live-translate/lang/en-vi'
 
-// Key in, token out — the key never leaves the server.
+// Key in, client secret out — the key never leaves the server.
 const grant = await mintSessionToken({
-  apiKey: process.env.GEMINI_API_KEY!,
-  model: process.env.GEMINI_LIVE_MODEL,     // verified per deployment (see ADR-001)
+  apiKey: process.env.OPENAI_API_KEY!,
+  model: process.env.OPENAI_TRANSLATE_MODEL, // e.g. gpt-realtime-translate; verified per deployment (ADR-001)
   languages: enVi,
-  target,                                   // a tag in the pack's pair, e.g. 'en' | 'vi'
-  // context: { eventName, sessionTitle, speakers, glossary }   // optional, host-assembled
+  target,                                    // a tag in the pack's pair, e.g. 'en' | 'vi'
 })
 ```
 
@@ -139,51 +146,68 @@ const grant = await mintSessionToken({
 By default the engine runs both sessions and infers the speaker's language per
 utterance. That is right for a two-way conversation and wrong for a talk, where
 one mislabelled utterance puts a caption on the wrong side of the pair. A host
-that knows which way the room is speaking declares it, in **both** halves:
+that knows which way the room is speaking declares it:
 
 ```ts
 new LiveTranslateEngine({ /* … */, forcedSourceLang: 'en' })  // labels every utterance 'en'
-mintSessionToken({ /* … */, speakerLang: 'en' })              // pins the model's job
 ```
 
-The engine option decides the caption label; `speakerLang` replaces the session
-prompt's per-turn "translate, or repeat if already in the target" hedge with a
-single unconditional instruction. Setting only one of the two is the
-mismatch worth avoiding — captions labelled with the operator's choice while
-the sessions go on guessing. Because the instruction is pinned into the token,
-the declaration must travel with **every** mint, reconnects included, and
-changing it needs a fresh engine.
+This only labels captions. On Gemini the declaration was also pinned into the
+session prompt; the OpenAI translation model takes no prompt, so the sessions
+go on detecting the spoken language themselves.
 
 A full, runnable host — an in-memory sink and a page that captures, translates
 and renders, with browser-local transcript history and **no cloud storage** — is in
 [`examples/memory-host`](./examples/memory-host). Its own test suite runs with
-no key; point a real `GEMINI_API_KEY` at its `server.ts` to see it translate.
+no key; point a real `OPENAI_API_KEY` at its `server.ts` to see it translate.
 
 ## ADR-001 — measure, don't assume
 
-**The Live API message shape and the model name are verified per deployment,
-never assumed from the pinned version.** The protocol has already moved twice in
-this code's short life: `v1alpha/authTokens` was removed, and the token
-constraint field was renamed from `liveConnectConstraints` to a flat
-`bidiGenerateContentSetup`. If a fact in this README disagrees with what the API
-does when you probe it, **the API wins** — correct it here rather than leaving
-the fix in a commit message. Do not tune the empirically-derived constants while
-porting; if one looks wrong, change it in its own commit with its own evidence.
+**The realtime event shape and the model name are verified per deployment,
+never assumed from the pinned version.** Gemini Live moved its protocol twice
+in this code's short life (`v1alpha/authTokens` was removed, and the token
+constraint field was renamed). If a fact in this README disagrees with what
+the API does when you probe it, **the API wins** — correct it here rather than
+leaving the fix in a commit message. Do not tune the empirically-derived
+constants while porting; if one looks wrong, change it in its own commit with
+its own evidence.
 
 Verify at least, per deployment:
 
-- the model resolves as `models/<id>` (a bare id is refused on the constrained socket);
-- the WebSocket method is `BidiGenerateContentConstrained` (the plain method rejects ephemeral tokens with 1008);
-- the token constraint field is `bidiGenerateContentSetup`, flat;
-- whether the API now emits `turnComplete` (it did not when this was written — idle retirement is the only turn boundary in practice).
+- the client-secret endpoint is `POST /v1/realtime/translations/client_secrets`, and which field the secret comes back in (`value`, or `client_secret`; the code reads both);
+- the SDP exchange is `POST /v1/realtime/translations/calls` and events arrive on the `oai-events` data channel;
+- the event names: `session.input_transcript.delta`, `session.output_transcript.delta`, `session.closed`, `error`;
+- that `zh` is accepted as an output language, and which script it writes;
+- how long a translation session lasts before the server ends it (Gemini rotated every ~10 minutes).
+
+## The OpenAI switch (2026-12-03)
+
+Every layer above the protocol (merge, coordination, throttling, the VAD
+gate, the reconnect ladder) carried over unchanged. What changed:
+
+- **Transport.** WebRTC instead of a WebSocket: OpenAI documents WebRTC as the
+  browser transport for a client secret. The gated PCM chunks are played into a
+  `MediaStreamAudioDestinationNode` (`audio/track-feed.ts`), so the privacy
+  gate still runs before audio leaves the device. Both sessions send that one
+  track. The translated speech the model always returns is received and
+  discarded.
+- **No prompt.** `gpt-realtime-translate` takes no instruction, glossary or
+  context. The programme context (session title, speakers, glossary) and the
+  prompt-pinned direction are gone; the reference host's Session details panel
+  went with them.
+- **No turn events.** As on Gemini in practice, idle retirement is the only
+  turn boundary.
+- **No resumption.** A reconnect is a fresh session; a `session.closed`
+  rotates the session without spending the reconnect budget, as `goAway` did.
+- **Config.** `OPENAI_API_KEY` and `OPENAI_TRANSLATE_MODEL` replace
+  `GEMINI_API_KEY` and `GEMINI_LIVE_MODEL`.
 
 ## What the host must answer for itself
 
 These are one event's answers to questions every host faces, and are
 **deliberately not in the package**: the publication lease and its rules, the
 operator console, any display renderer, an auto-restart policy after a dead
-feed, the event/speaker/glossary context assembled at mint time, and the
-retention/deletion policy. Implement them around the three ports.
+feed, and the retention/deletion policy. Implement them around the three ports.
 
 ## Attribution
 
@@ -232,8 +256,9 @@ retirement can still belong to a later utterance.
 
 `partialSegmentIntervalMs` controls partial sink writes (default 250 ms; the
 memory host uses 100 ms). Finals bypass the interval. Remote sinks should choose
-a cadence suited to their write cost; audio remains in 100 ms chunks and model
-endpoint silence remains 800 ms.
+a cadence suited to their write cost; audio remains in 100 ms chunks. The
+800 ms turn silence is now the engine's assumption only: the OpenAI translation
+session has no endpointing setting.
 
 `onLatency` reports `captureToFirstRecognition` and `captureToFirstTranslation`
 per target alongside the existing first-text and text-to-publication figures.

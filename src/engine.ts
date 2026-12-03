@@ -4,7 +4,7 @@
  * Joins the halves that exist separately:
  *
  *   `src/audio`        capture → 16 kHz PCM16 → 100 ms chunks
- *   `src/session`      two Gemini Live sessions, one per target, same audio
+ *   `src/session`      two OpenAI translation sessions, one per target, same audio
  *   `src/transcript`   merge by utterance, coordinate turns, throttle, coalesce
  *
  * and hands each utterance to the host's `CaptionSink`. The engine decides
@@ -12,16 +12,18 @@
  * sequences, expiry, document paths, rolling trim and retention are all the
  * host's — none of them appear here.
  *
- * PROTOCOL CAVEAT (ADR-001): the Live API message shape and the model name
+ * PROTOCOL CAVEAT (ADR-001): the realtime event shape and the model name
  * are verified per deployment, never assumed from the pinned version.
  */
 
 import { AudioCapture, type CaptureDiagnostics } from './audio/capture.js'
 import { CHUNK_MS, VAD_DEFAULTS } from './audio/pcm.js'
-import { TURN_SILENCE_MS } from './gemini/config.js'
-import type { ParsedLiveMessage } from './gemini/frames.js'
+import type { AudioFeed } from './audio/track-feed.js'
+import { TURN_SILENCE_MS } from './openai/config.js'
+import type { ParsedLiveMessage } from './openai/frames.js'
 import { assertLanguagePair, type LangTag, type LanguagePack } from './lang/types.js'
 import { LiveSessionManager, type SocketCloseInfo } from './session/live-session.js'
+import type { CreateRealtimeChannel } from './session/webrtc.js'
 import {
   type CaptionSink,
   type FeedDeathReason,
@@ -95,10 +97,10 @@ export const MAX_UTTERANCE_MS = 10_000
  * longer one produces a gap of roughly (real silence − hangover). Setting
  * this threshold to `TURN_SILENCE_MS` itself therefore demanded ~
  * (TURN_SILENCE_MS + hangover) of real silence before a run opened, while
- * Gemini ended its turn at `TURN_SILENCE_MS` — every utterance after a pause
+ * the model (Gemini, when this was derived) ended its turn at `TURN_SILENCE_MS` — every utterance after a pause
  * inside that band joined the previous run and was silently dropped from the
  * `captureToFirstText` figures. Deriving the threshold as the difference
- * pairs a run boundary with the same real-silence duration Gemini's own turn
+ * pairs a run boundary with the same real-silence duration the model's own turn
  * boundary needs.
  *
  * The derivation assumes the envelope test's invariant (hangover strictly
@@ -172,14 +174,17 @@ export interface EngineOptions<G extends TokenGrant = TokenGrant> {
   languages: LanguagePack
   sink: CaptionSink<G>
   mintToken: MintToken<G>
-  /** Defaults to the real `WebSocket` constructor; the test suite replaces it. */
-  createSocket?: (url: string) => WebSocket
+  /** Defaults to a WebRTC translation session; the test suite replaces it. */
+  createChannel?: CreateRealtimeChannel
+  /** Defaults to a `PcmTrackFeed` (the gated audio as a media track); the suite replaces it. */
+  audioFeed?: AudioFeed
   /**
    * Operator-declared speaker language (caption-direction-control): merged
    * utterances carry it as `sourceLang` unconditionally, instead of inferring
    * from session behavior or text. Fixed for the engine's lifetime — a host
-   * restarts the engine to change direction, because the session prompts are
-   * pinned into the tokens and need a fresh mint anyway.
+   * restarts the engine to change direction. Labelling only: the OpenAI
+   * translation model takes no instruction, so the sessions still detect the
+   * spoken language themselves.
    */
   forcedSourceLang?: LangTag
   /** Opt in to source captions with an empty translation until output arrives. */
@@ -292,7 +297,8 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
     this.sessions = new LiveSessionManager<G>({
       pair: this.pair,
       mintToken: options.mintToken,
-      ...(options.createSocket ? { createSocket: options.createSocket } : {}),
+      ...(options.createChannel ? { createChannel: options.createChannel } : {}),
+      ...(options.audioFeed ? { audio: options.audioFeed } : {}),
       authorityValid: () => options.sink.authorityValid(),
       adoptRenewal: (grant) => options.sink.adoptRenewal(grant),
       onMessage: (target, message, receivedAt) => this.handleMessage(target, message, receivedAt),
@@ -332,6 +338,9 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   unlockAudioSync(): void {
     this.capture ??= new AudioCapture()
     this.capture.unlockSync()
+    // The track both sessions send is its own audio context, and it too must
+    // start inside the gesture or it sends silence.
+    this.sessions.unlockAudioSync()
   }
 
   async start(startOptions: EngineStartOptions<G> = {}): Promise<void> {
@@ -410,21 +419,7 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   pushAudio(base64Pcm16: string, hasVoice = true): void {
     if (this.stopped) return
     if (hasVoice) this.noteChunkArrival(Date.now())
-    this.sessions.send(
-      JSON.stringify({
-        // `audio`, not `mediaChunks`. This is the shape the implementation
-        // being ported put on the wire — `sendRealtimeInput({ audio })`, the
-        // only version of this code proven in a room — and v1beta deprecates
-        // `mediaChunks`, the v1alpha-era field the first extraction reached
-        // for with no rationale recorded. A server that ignores the deprecated
-        // field takes no audio at all, and the symptom is indistinguishable
-        // from a translation that never parses. ADR-001 still applies: probe
-        // it per deployment, never assume it.
-        realtimeInput: {
-          audio: { mimeType: 'audio/pcm;rate=16000', data: base64Pcm16 },
-        },
-      }),
-    )
+    this.sessions.sendAudio(base64Pcm16)
   }
 
   async stop(): Promise<void> {

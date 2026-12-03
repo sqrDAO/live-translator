@@ -11,7 +11,7 @@ import {
   floatToPcm16,
   pcm16ToBase64,
 } from '../src/audio/pcm'
-import { TURN_SILENCE_MS } from '../src/gemini/config'
+import { TURN_SILENCE_MS } from '../src/openai/config'
 
 describe('PCM conversion and resampling', () => {
   it('converts float samples to PCM16 with clipping', () => {

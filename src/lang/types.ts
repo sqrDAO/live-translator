@@ -1,7 +1,7 @@
 /**
  * The language layer.
  *
- * The engine runs exactly two Gemini Live sessions, one per target language,
+ * The engine runs exactly two translation sessions, one per target language,
  * and decides per utterance which of the two the speaker used. Nothing in
  * `src/transcript` or `src/session` names a language: the pair, the display
  * names and the text classifier are all supplied by a `LanguagePack`, and the
@@ -35,11 +35,6 @@ export type LanguageDetector = (text: string) => LangTag | null
 
 /**
  * Everything the engine needs to know about one language pair.
- *
- * `instructionClauses` are appended to the pinned session instruction, after
- * the generic ones — the place for script-specific orders such as "preserve
- * diacritics". They are part of what the ephemeral token authorizes, so a
- * pack must not change them casually.
  */
 export interface LanguagePack {
   readonly pair: LanguagePair
@@ -53,7 +48,6 @@ export interface LanguagePack {
    * keeps the translation. Absent, no translation is checked this way.
    */
   readonly detectOutput?: LanguageDetector
-  readonly instructionClauses?: readonly string[]
   /**
    * Per language, the words whose doubling is a stutter rather than grammar
    * ("cái cái", "the the"), lower-case and NFC. A run of three of any word is

@@ -1,15 +1,15 @@
 /**
  * The reference host's own suite. Runs with no key, no network, no browser:
- * the engine is driven through a stub socket exactly as the package's own
+ * the engine is driven through a stub channel exactly as the package's own
  * tests drive it, and the in-memory sink is asserted directly.
  *
  * This is the proof the boundary is real — a host can be exercised end to end
- * without a Gemini credential.
+ * without an OpenAI credential.
  */
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi as vitest } from 'vitest'
 
-import { LiveTranslateEngine, type TokenGrant } from '@sqrdao/live-translate'
+import { IDLE_FINALIZE_MS, IDLE_POLL_INTERVAL_MS, LiveTranslateEngine, type AudioFeed, type TokenGrant } from '@sqrdao/live-translate'
 import { enVi } from '@sqrdao/live-translate/lang/en-vi'
 
 import { MemorySink } from '../src/memory-sink'
@@ -17,15 +17,15 @@ import { MemorySink } from '../src/memory-sink'
 class StubSocket {
   static readonly OPEN = 1
   static instances: StubSocket[] = []
-  readonly url: string
+  readonly token: string
   readonly sent: string[] = []
   readyState = 0
   onopen: (() => void) | null = null
   onmessage: ((event: { data: unknown }) => void) | null = null
   onerror: (() => void) | null = null
   onclose: ((event?: { code?: number; reason?: string }) => void) | null = null
-  constructor(url: string) {
-    this.url = url
+  constructor(token: string) {
+    this.token = token
     StubSocket.instances.push(this)
   }
   send(data: string): void {
@@ -35,8 +35,8 @@ class StubSocket {
     this.readyState = StubSocket.OPEN
     this.onopen?.()
   }
-  receive(payload: unknown): void {
-    this.onmessage?.({ data: JSON.stringify(payload) })
+  receive(events: unknown[]): void {
+    for (const event of events) this.onmessage?.({ data: JSON.stringify(event) })
   }
   close(): void {
     this.readyState = 3
@@ -48,8 +48,16 @@ const flush = async () => {
   for (let i = 0; i < 12; i += 1) await Promise.resolve()
 }
 
+/** No audio stack in Node; the engine's audio goes nowhere. */
+const silentFeed: AudioFeed = { unlockSync() {}, track: () => null, push() {}, close() {} }
+
+beforeEach(() => {
+  vitest.useFakeTimers()
+})
+
 afterEach(() => {
   StubSocket.instances.length = 0
+  vitest.useRealTimers()
 })
 
 async function startEngine(sink: MemorySink) {
@@ -58,7 +66,8 @@ async function startEngine(sink: MemorySink) {
     languages: enVi,
     sink,
     mintToken: mint,
-    createSocket: (url) => new StubSocket(url) as unknown as WebSocket,
+    createChannel: ({ token }) => new StubSocket(token),
+    audioFeed: silentFeed,
     onError: (error) => {
       throw error
     },
@@ -67,19 +76,17 @@ async function startEngine(sink: MemorySink) {
   await flush()
   for (const socket of StubSocket.instances) socket.open()
   await starting
-  const vi = StubSocket.instances.find((s) => s.url.includes('-vi'))!
-  const en = StubSocket.instances.find((s) => s.url.includes('-en'))!
+  const vi = StubSocket.instances.find((s) => s.token.includes('-vi'))!
+  const en = StubSocket.instances.find((s) => s.token.includes('-en'))!
   return { engine, vi, en }
 }
 
-function frame(input: string, output: string, turnComplete = false) {
-  return {
-    serverContent: {
-      inputTranscription: { text: input },
-      outputTranscription: { text: output },
-      ...(turnComplete ? { turnComplete: true } : {}),
-    },
-  }
+/** A source delta and, when given, a translation delta, as OpenAI sends them. */
+function frame(input: string, output?: string) {
+  return [
+    { type: 'session.input_transcript.delta', delta: input },
+    ...(output ? [{ type: 'session.output_transcript.delta', delta: output }] : []),
+  ]
 }
 
 describe('the memory host, end to end, with no credential', () => {
@@ -87,9 +94,12 @@ describe('the memory host, end to end, with no credential', () => {
     const sink = new MemorySink()
     const { engine, vi, en } = await startEngine(sink)
 
-    vi.receive(frame('Hello', 'Xin chào', true))
+    vi.receive(frame('Hello', 'Xin chào'))
     await flush()
-    en.receive(frame('Hello', 'Hello', true))
+    en.receive(frame('Hello'))
+    await flush()
+    // No turn-complete event in this protocol: the turn ends by going idle.
+    await vitest.advanceTimersByTimeAsync(IDLE_FINALIZE_MS + IDLE_POLL_INTERVAL_MS)
     await flush()
 
     const stored = [...sink.utterances.values()]

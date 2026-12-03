@@ -14,7 +14,7 @@ npm install
 
 cd examples/memory-host
 npm install
-cp ../../.env.example .env     # paste a GEMINI_API_KEY, or leave it blank for the localhost stub
+cp ../../.env.example .env     # paste an OPENAI_API_KEY, or leave it blank for the localhost stub
 npm run dev                    # token server :3001 + Vite :5173
 ```
 
@@ -24,14 +24,13 @@ text.
 **Direction.** `AUTO` runs both sessions and infers the speaker's language per
 utterance — right for a two-way conversation, wrong for a talk, where one
 mislabelled utterance puts a caption on the wrong side of the pair. `EN→VI` and
-`VI→EN` declare it instead: the engine labels every utterance with it, and the
-minted token pins the model to a single unconditional job rather than a
-per-turn "translate, or repeat if already in the target". The direction is
-pinned into the tokens, so switching re-mints and restarts the feed.
+`VI→EN` declare it instead: the engine labels every utterance with it.
+The model is not told (the OpenAI translation model takes no prompt) and
+still detects the spoken language itself. Switching restarts the feed.
 
 With no key configured the token endpoint returns a **localhost-only stub**
-(gated on a development flag *and* a loopback host) so the UI runs without Gemini
-credentials — the socket will not actually translate, but nothing leaks a key.
+(gated on a development flag *and* a loopback host) so the UI runs without OpenAI
+credentials — the session will not actually translate, but nothing leaks a key.
 
 ## Sign-in
 

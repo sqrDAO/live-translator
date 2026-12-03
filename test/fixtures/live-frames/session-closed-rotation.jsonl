@@ -1,0 +1,7 @@
+# The server ends the vi session (`session.closed`): the manager rotates at
+# once, without spending the reconnect budget, and the replacement opens.
+{"atMs": 0, "target": "vi", "frame": {"type": "session.created", "session": {}}}
+{"atMs": 200, "target": "vi", "frame": {"type": "session.closed"}}
+{"atMs": 300, "reopen": {"target": "vi"}}
+{"atMs": 1000, "target": "vi", "frame": [{"type": "session.input_transcript.delta", "delta": "Hello"}, {"type": "session.output_transcript.delta", "delta": "Xin chào"}]}
+{"atMs": 1100, "target": "en", "frame": {"type": "session.input_transcript.delta", "delta": "Hello"}}

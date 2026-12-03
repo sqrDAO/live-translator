@@ -1,6 +1,14 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { flush, liveMessage, makeHarness, start, StubSocket } from './support/harness'
+import { flush, liveMessage, makeHarness, retire, start, StubSocket } from './support/harness'
+
+// OpenAI's translation protocol has no turn-complete event: an utterance
+// finalizes when its turn goes idle, so every test runs on the fake clock
+// and `retire()` stands in for the end of a turn.
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-08-13T03:00:00.000Z'))
+})
 
 afterEach(() => {
   StubSocket.reset()
@@ -8,28 +16,25 @@ afterEach(() => {
 })
 
 describe('the engine drives audio and both sessions through the sink', () => {
-  it('sends the same audio to both targets and each socket carries its pinned setup', async () => {
-    const { engine, mint } = makeHarness()
-    // A mint that returns a per-target marker so the setup frame is checkable.
-    mint.calls.length = 0
+  it('opens a session per target and feeds audio to the track both share', async () => {
+    const { engine, audio } = makeHarness()
     const [vi, en] = await start(engine)
 
-    expect(vi.url).toContain('.GenerativeService.BidiGenerateContentConstrained?access_token=')
-    expect(vi.url).not.toContain('BidiGenerateContent?')
-    expect(JSON.parse(vi.sent[0]!)).toHaveProperty('setup')
-
+    expect(vi.token).toContain('-vi')
+    expect(en.token).toContain('-en')
     engine.pushAudio('pcm16-chunk')
-    expect(JSON.parse(vi.sent[1]!).realtimeInput.audio.data).toBe('pcm16-chunk')
-    expect(JSON.parse(en.sent[1]!).realtimeInput.audio.data).toBe('pcm16-chunk')
+    expect(audio.pushed).toEqual(['pcm16-chunk'])
+    // Audio is a media track, never a data-channel message.
+    expect(vi.sent).toEqual([])
+    expect(en.sent).toEqual([])
   })
 
   it('streams gated silence to both sessions without opening a speech run', async () => {
-    const { engine, sink } = makeHarness()
-    const [vi, en] = await start(engine)
+    const { engine, sink, audio } = makeHarness()
+    const [vi] = await start(engine)
 
     engine.pushAudio('silence-zeros', false)
-    expect(JSON.parse(vi.sent[1]!).realtimeInput.audio.data).toBe('silence-zeros')
-    expect(JSON.parse(en.sent[1]!).realtimeInput.audio.data).toBe('silence-zeros')
+    expect(audio.pushed).toEqual(['silence-zeros'])
 
     vi.receive(liveMessage('Xin chào', 'Hello'))
     await flush()
@@ -54,9 +59,11 @@ describe('the engine drives audio and both sessions through the sink', () => {
     const { engine, sink } = makeHarness()
     const [vi, en] = await start(engine)
 
-    vi.receive(liveMessage('Hello', 'Xin chào', true))
+    vi.receive(liveMessage('Hello', 'Xin chào'))
+    await retire()
     await flush()
-    en.receive(liveMessage('Hello', 'Hello', true))
+    en.receive(liveMessage('Hello', 'Hello'))
+    await retire()
     await flush()
 
     const finals = sink.finals()
@@ -72,9 +79,11 @@ describe('the engine drives audio and both sessions through the sink', () => {
   it('preserves Vietnamese source text via the output transcription', async () => {
     const { engine, sink } = makeHarness()
     const [vi, en] = await start(engine)
-    en.receive(liveMessage('Xin chào', 'Hello', true))
+    en.receive(liveMessage('Xin chào', 'Hello'))
+    await retire()
     await flush()
-    vi.receive(liveMessage('Xin chào', 'Xin chào', true))
+    vi.receive(liveMessage('Xin chào', 'Xin chào'))
+    await retire()
     await flush()
     expect(sink.finals()[0]!.utterance).toMatchObject({ sourceLang: 'vi', original: 'Xin chào', translated: 'Hello' })
   })
@@ -82,7 +91,7 @@ describe('the engine drives audio and both sessions through the sink', () => {
   it('never publishes a bubble until both display languages have text', async () => {
     const { engine, sink } = makeHarness()
     const [vi] = await start(engine)
-    vi.receive({ serverContent: { inputTranscription: { text: 'Hello' } } })
+    vi.receive({ type: 'session.input_transcript.delta', delta: 'Hello' })
     await flush()
     expect(sink.published).toHaveLength(0)
   })
@@ -128,7 +137,7 @@ describe('the engine drives audio and both sessions through the sink', () => {
     expect(sink.finals()[0]!.utterance).toMatchObject({ original: 'Hello', translated: 'Xin chào' })
   })
 
-  it('lets a final supersede a pending partial immediately', async () => {
+  it('lets a final supersede a pending partial', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-08-13T03:00:00.000Z'))
     const { engine, sink } = makeHarness()
@@ -137,9 +146,11 @@ describe('the engine drives audio and both sessions through the sink', () => {
     viTarget.receive(liveMessage('Hello', 'Xin chào'))
     await flush()
     await vi.advanceTimersByTimeAsync(100)
-    viTarget.receive(liveMessage(' everyone', ' mọi người', true))
+    viTarget.receive(liveMessage(' everyone', ' mọi người'))
+    await retire()
     await flush()
-    enTarget.receive(liveMessage('Hello everyone', 'Hello everyone', true))
+    enTarget.receive(liveMessage('Hello everyone', 'Hello everyone'))
+    await retire()
     await flush()
     await vi.advanceTimersByTimeAsync(1_000)
     await flush()
@@ -157,8 +168,8 @@ describe('the engine drives audio and both sessions through the sink', () => {
     await flush()
     expect(sink.partials()).toHaveLength(1)
 
-    enTarget.receive(liveMessage('Blockchain blockchain', 'Karaoke karaoke', true))
-    viTarget.receive({ serverContent: { turnComplete: true } })
+    enTarget.receive(liveMessage('Blockchain blockchain', 'Karaoke karaoke'))
+    await retire()
     await flush()
     expect(sink.retracted).toEqual(['u0'])
   })
@@ -168,8 +179,8 @@ describe('the engine drives audio and both sessions through the sink', () => {
     const [viTarget, enTarget] = await start(engine)
 
     viTarget.receive(liveMessage('Blockchain blockchain', 'Karaoke karaoke'))
-    enTarget.receive(liveMessage('Blockchain blockchain', 'Karaoke karaoke', true))
-    viTarget.receive({ serverContent: { turnComplete: true } })
+    enTarget.receive(liveMessage('Blockchain blockchain', 'Karaoke karaoke'))
+    await retire()
     await flush()
 
     expect(sink.finals()).toHaveLength(1)
@@ -182,8 +193,9 @@ describe('the engine drives audio and both sessions through the sink', () => {
     const [vi, en] = await start(engine)
     sink.acceptWrites = false
 
-    vi.receive(liveMessage('Hello', 'Xin chào', true))
-    en.receive(liveMessage('Hello', 'Hello', true))
+    vi.receive(liveMessage('Hello', 'Xin chào'))
+    en.receive(liveMessage('Hello', 'Hello'))
+    await retire()
     await flush()
     expect(engine.currentStatus).toBe('degraded')
   })
@@ -205,15 +217,17 @@ describe('the engine drives audio and both sessions through the sink', () => {
       return accept(utterance, final)
     }
 
-    vi.receive(liveMessage('Hello', 'Xin chào', true))
-    en.receive(liveMessage('Hello', 'Hello', true))
+    vi.receive(liveMessage('Hello', 'Xin chào'))
+    en.receive(liveMessage('Hello', 'Hello'))
+    await retire()
     await flush()
     expect(engine.currentStatus).toBe('degraded')
 
     // The store comes back.
     failing = false
-    vi.receive(liveMessage('Again', 'Lại nữa', true))
-    en.receive(liveMessage('Again', 'Again', true))
+    vi.receive(liveMessage('Again', 'Lại nữa'))
+    en.receive(liveMessage('Again', 'Again'))
+    await retire()
     await flush()
     expect(engine.currentStatus).toBe('live')
   })
@@ -225,16 +239,18 @@ describe('the engine drives audio and both sessions through the sink', () => {
     const [vi, en] = await start(engine)
     sink.acceptWrites = false
 
-    vi.receive(liveMessage('Hello', 'Xin chào', true))
-    en.receive(liveMessage('Hello', 'Hello', true))
+    vi.receive(liveMessage('Hello', 'Xin chào'))
+    en.receive(liveMessage('Hello', 'Hello'))
+    await retire()
     await flush()
     expect(engine.currentStatus).toBe('degraded')
 
     en.close()
     await flush()
     sink.acceptWrites = true
-    vi.receive(liveMessage('Again', 'Lại nữa', true))
-    en.receive(liveMessage('Again', 'Again', true))
+    vi.receive(liveMessage('Again', 'Lại nữa'))
+    en.receive(liveMessage('Again', 'Again'))
+    await retire()
     await flush()
     expect(engine.currentStatus).toBe('degraded') // one socket, not recovered
   })
@@ -242,8 +258,9 @@ describe('the engine drives audio and both sessions through the sink', () => {
   it('publishes no device id or operator identifier in the utterance', async () => {
     const { engine, sink } = makeHarness()
     const [vi, en] = await start(engine)
-    vi.receive(liveMessage('Hello', 'Xin chào', true))
-    en.receive(liveMessage('Hello', 'Hello', true))
+    vi.receive(liveMessage('Hello', 'Xin chào'))
+    en.receive(liveMessage('Hello', 'Hello'))
+    await retire()
     await flush()
     const keys = Object.keys(sink.finals()[0]!.utterance).join(' ').toLowerCase()
     expect(keys).not.toContain('device')
@@ -310,7 +327,7 @@ describe('latency measurement', () => {
     const [viTarget] = await start(engine)
 
     engine.noteChunkArrival(Date.now())
-    viTarget.onmessage!({ data: new SlowBlob([JSON.stringify(liveMessage('Xin chào', 'Hello'))]) })
+    viTarget.onmessage!({ data: new SlowBlob([JSON.stringify(liveMessage('Xin chào', 'Hello')[0])]) })
     await vi.advanceTimersByTimeAsync(300)
     await flush()
     expect(engine.latency.captureToFirstText.vi!.worst).toBeLessThan(300)
@@ -327,7 +344,7 @@ describe('a restarted engine does not carry the last session forward', () => {
     const { engine, sink } = makeHarness()
     const [first] = await start(engine)
     // An utterance left mid-flight: text arrived, no turnComplete, no idle gap.
-    first.receive(liveMessage('Something said before stop', 'Điều gì đó', false))
+    first.receive(liveMessage('Something said before stop', 'Điều gì đó'))
     await flush()
     await engine.stop()
     sink.published.length = 0
@@ -374,10 +391,11 @@ describe('isolation', () => {
     const [aVi, aEn] = await start(a.engine)
     const [bVi, bEn] = await start(b.engine)
 
-    aVi.receive(liveMessage('Room A', 'Phòng A', true))
-    aEn.receive(liveMessage('Room A', 'Room A', true))
-    bVi.receive(liveMessage('Room B', 'Phòng B', true))
-    bEn.receive(liveMessage('Room B', 'Room B', true))
+    aVi.receive(liveMessage('Room A', 'Phòng A'))
+    aEn.receive(liveMessage('Room A', 'Room A'))
+    bVi.receive(liveMessage('Room B', 'Phòng B'))
+    bEn.receive(liveMessage('Room B', 'Room B'))
+    await retire()
     await flush()
 
     expect(a.sink.finals()).toHaveLength(1)

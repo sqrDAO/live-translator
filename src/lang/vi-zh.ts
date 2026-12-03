@@ -3,7 +3,7 @@
  * (`@sqrdao/live-translate/lang/vi-zh`).
  */
 
-import { ZH, SIMPLIFIED_CLAUSE, isHanDominant, withoutHan } from './chinese.js'
+import { ZH, isHanDominant, withoutHan } from './chinese.js'
 import { EN_STOPWORDS, tokenize } from './english.js'
 import { detectOutputLanguage } from './en-vi.js'
 import type { LangTag, LanguagePack } from './types.js'
@@ -47,14 +47,16 @@ export function detectViZh(text: string): LangTag | null {
  *     not change it, so the clause is not pinned.
  *   * Vietnamese speech, declared VI→ZH: correct Simplified Chinese.
  * `detectOutput` drops the English translation, so Auto shows the Vietnamese
- * caption untranslated rather than wrong; a VI/ZH feed with Vietnamese
- * speakers should still declare the direction to get Chinese at all.
+ * caption untranslated rather than wrong.
+ *
+ * All of this was Gemini. On OpenAI (2026-12-03) declaring the direction only
+ * labels captions; it no longer reaches the model, so the VI→ZH workaround is
+ * gone and the Vietnamese-speech case must be re-probed before a VI/ZH feed.
  */
 export const viZh: LanguagePack = {
   pair: [VI, ZH],
   names: { [VI]: 'Vietnamese', [ZH]: 'Chinese' },
   detect: detectViZh,
   detectOutput: detectOutputLanguage,
-  instructionClauses: ['Preserve Vietnamese diacritics exactly.', SIMPLIFIED_CLAUSE],
   fillerWords: { [VI]: VI_FILLERS },
 }

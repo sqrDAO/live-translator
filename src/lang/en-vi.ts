@@ -19,8 +19,8 @@ export { EN, VI }
  * Classifies a text as Vietnamese, English, or neither, on proportional
  * evidence per token.
  *
- * A single Vietnamese letter must NOT decide 'vi': Gemini is instructed to
- * preserve diacritics, so a correct English line quoting a Vietnamese proper
+ * A single Vietnamese letter must NOT decide 'vi': a translator keeps the
+ * diacritics of a Vietnamese name, so a correct English line quoting a Vietnamese proper
  * noun ("Welcome to Đà Nẵng", "the CEO of the bank in Hà Nội") carries them
  * routinely, and 'café'/'José' land in the same letter class. Vietnamese
  * therefore needs at least half the tokens carrying Vietnamese letters AND
@@ -90,6 +90,5 @@ export const enVi: LanguagePack = {
   names: { [EN]: 'English', [VI]: 'Vietnamese' },
   detect: detectEnVi,
   detectOutput: detectOutputLanguage,
-  instructionClauses: ['Preserve Vietnamese diacritics exactly.'],
   fillerWords: { [EN]: EN_FILLERS, [VI]: VI_FILLERS },
 }
