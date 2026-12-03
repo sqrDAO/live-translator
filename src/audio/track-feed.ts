@@ -35,8 +35,12 @@ const SCHEDULE_LEAD_S = 0.05
  * Queued audio beyond this is dropped. A stalled tab otherwise builds a
  * backlog that plays out late, and a caption that lags the room is worse
  * than one that skips a fragment.
+ *
+ * Dropped means the incoming chunk is discarded. Pulling the playhead back
+ * instead would schedule it on top of chunks already queued, and the model
+ * would hear two stretches of speech mixed together.
  */
-const MAX_QUEUED_S = 0.5
+export const MAX_QUEUED_S = 0.5
 
 export class PcmTrackFeed implements AudioFeed {
   private context: AudioContext | null = null
@@ -57,7 +61,16 @@ export class PcmTrackFeed implements AudioFeed {
     const context = this.context
     const destination = this.destination
     if (!context || !destination) return
-    if (context.state === 'suspended') void context.resume().catch(() => undefined)
+    if (context.state !== 'running') {
+      // A suspended context's clock is frozen: anything scheduled now would
+      // pile into one window and play at once on resume. Drop the chunk, and
+      // start clean once the context runs.
+      if (context.state === 'suspended') void context.resume().catch(() => undefined)
+      this.playhead = 0
+      return
+    }
+    const now = context.currentTime
+    if (this.playhead - now > MAX_QUEUED_S) return
 
     const samples = decodePcm16(base64Pcm16)
     if (samples.length === 0) return
@@ -67,8 +80,7 @@ export class PcmTrackFeed implements AudioFeed {
     source.buffer = buffer
     source.connect(destination)
 
-    const now = context.currentTime
-    if (this.playhead < now || this.playhead - now > MAX_QUEUED_S) this.playhead = now + SCHEDULE_LEAD_S
+    if (this.playhead < now) this.playhead = now + SCHEDULE_LEAD_S
     source.start(this.playhead)
     this.playhead += buffer.duration
   }

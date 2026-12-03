@@ -22,7 +22,7 @@ import type { AudioFeed } from './audio/track-feed.js'
 import { TURN_SILENCE_MS } from './openai/config.js'
 import type { ParsedLiveMessage } from './openai/frames.js'
 import { assertLanguagePair, type LangTag, type LanguagePack } from './lang/types.js'
-import { LiveSessionManager, type SocketCloseInfo } from './session/live-session.js'
+import { LiveSessionManager, type SessionErrorInfo, type SocketCloseInfo } from './session/live-session.js'
 import type { CreateRealtimeChannel } from './session/webrtc.js'
 import {
   type CaptionSink,
@@ -208,6 +208,12 @@ export interface EngineOptions<G extends TokenGrant = TokenGrant> {
   onDead?: (reason: FeedDeathReason) => void
   /** Every server- or network-initiated close, with the wire code/reason. */
   onSocketClose?: (info: SocketCloseInfo) => void
+  /**
+   * A server `error` event on one session. Diagnostic: most are recoverable
+   * and the session stays open, so they never reach `onError`. Defaults to
+   * `console.warn`.
+   */
+  onSessionError?: (info: SessionErrorInfo) => void
 }
 
 export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
@@ -307,6 +313,7 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
         void this.outbox.requestState()
       },
       onSocketError: () => this.refreshStatus(),
+      ...(options.onSessionError ? { onSessionError: options.onSessionError } : {}),
       onSocketClose: (info) => {
         options.onSocketClose?.(info)
         const status = this.deriveStatus()

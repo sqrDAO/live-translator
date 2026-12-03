@@ -55,6 +55,22 @@ const CLOSED = 3
  */
 const ABNORMAL_CLOSE = 1006
 
+/**
+ * The whole connect (offer, SDP POST, ICE, data channel) must finish inside
+ * this, or the channel fails. A WebSocket fails fast on a filtered network;
+ * a hung POST or ICE stuck in `checking` would otherwise leave `start()`
+ * waiting with the feed at `connecting` and no reconnect ever scheduled.
+ */
+export const CONNECT_TIMEOUT_MS = 15_000
+
+/**
+ * How long a peer connection may sit in `disconnected` before it counts as
+ * closed. `disconnected` can recover on its own, and a brief Wi-Fi blip
+ * should not cost a reconnect; but some browsers never move on to `failed`,
+ * and a session left there is counted open while nothing gets through.
+ */
+export const DISCONNECTED_GRACE_MS = 5_000
+
 export class WebRtcTranslationChannel implements RealtimeChannel {
   readyState = CONNECTING
   onopen: (() => void) | null = null
@@ -64,6 +80,9 @@ export class WebRtcTranslationChannel implements RealtimeChannel {
 
   private readonly pc: RTCPeerConnection
   private readonly channel: RTCDataChannel
+  private readonly abort = new AbortController()
+  private connectTimer: ReturnType<typeof setTimeout> | null = null
+  private disconnectedTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(input: RealtimeChannelInput, private readonly doFetch: Fetch = fetch.bind(globalThis)) {
     this.pc = new RTCPeerConnection()
@@ -80,6 +99,7 @@ export class WebRtcTranslationChannel implements RealtimeChannel {
     this.channel = this.pc.createDataChannel(EVENTS_CHANNEL)
     this.channel.onopen = () => {
       if (this.readyState !== CONNECTING) return
+      this.clearConnectTimer()
       this.readyState = OPEN
       this.onopen?.()
     }
@@ -87,10 +107,25 @@ export class WebRtcTranslationChannel implements RealtimeChannel {
     this.channel.onclose = () => this.finish()
 
     this.pc.onconnectionstatechange = () => {
-      // `disconnected` can recover on its own; `failed` cannot.
-      if (this.pc.connectionState === 'failed') this.fail('peer connection failed')
+      const state = this.pc.connectionState
+      if (state === 'failed') this.fail('peer connection failed')
+      else if (state === 'closed') this.fail('peer connection closed')
+      else if (state === 'disconnected') {
+        // May recover; give it `DISCONNECTED_GRACE_MS` before calling it closed.
+        this.disconnectedTimer ??= setTimeout(() => {
+          this.disconnectedTimer = null
+          this.fail('peer connection disconnected')
+        }, DISCONNECTED_GRACE_MS)
+      } else if (this.disconnectedTimer) {
+        clearTimeout(this.disconnectedTimer)
+        this.disconnectedTimer = null
+      }
     }
 
+    this.connectTimer = setTimeout(() => {
+      this.connectTimer = null
+      this.fail('connect timeout')
+    }, CONNECT_TIMEOUT_MS)
     void this.negotiate(input.token)
   }
 
@@ -110,6 +145,7 @@ export class WebRtcTranslationChannel implements RealtimeChannel {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/sdp' },
         body: offer.sdp ?? '',
+        signal: this.abort.signal,
       })
       if (this.readyState === CLOSED) return
       if (!response.ok) {
@@ -125,6 +161,11 @@ export class WebRtcTranslationChannel implements RealtimeChannel {
     }
   }
 
+  private clearConnectTimer(): void {
+    if (this.connectTimer) clearTimeout(this.connectTimer)
+    this.connectTimer = null
+  }
+
   private fail(reason: string): void {
     if (this.readyState === CLOSED) return
     this.onerror?.()
@@ -135,6 +176,11 @@ export class WebRtcTranslationChannel implements RealtimeChannel {
   private finish(event?: { code?: number; reason?: string }): void {
     if (this.readyState === CLOSED) return
     this.readyState = CLOSED
+    this.clearConnectTimer()
+    if (this.disconnectedTimer) clearTimeout(this.disconnectedTimer)
+    this.disconnectedTimer = null
+    // An SDP POST still in flight is abandoned with the channel.
+    this.abort.abort()
     try {
       this.channel.close()
     } catch {

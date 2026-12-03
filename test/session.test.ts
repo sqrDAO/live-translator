@@ -90,13 +90,59 @@ describe('opening a session', () => {
     expect(w.audio.pushed).toEqual(['chunk'])
   })
 
-  it('surfaces an error event without closing the session', async () => {
-    const w = wire(async (t) => grant(`token-${t}`))
+  it('reports an error event as a diagnostic, not a failure, and keeps the session', async () => {
+    const errors: unknown[] = []
+    const w = wire(async (t) => grant(`token-${t}`), { onSessionError: (info) => errors.push(info) })
     await startOpen(w)
     w.sockets[0]!.receive({ type: 'error', error: { code: 'bad_audio', message: 'nope' } })
     await flush()
-    expect(w.failures).toEqual([expect.stringContaining('bad_audio: nope')])
+    expect(errors).toEqual([{ target: enVi.pair[0], code: 'bad_audio', message: 'nope' }])
+    expect(w.failures).toEqual([])
     expect(w.manager.openCount).toBe(2)
+  })
+
+  it('warns on the console when the host takes no session errors', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const w = wire(async (t) => grant(`token-${t}`))
+    await startOpen(w)
+    w.sockets[0]!.receive({ type: 'error', error: { message: 'slow down' } })
+    await flush()
+    expect(warn).toHaveBeenCalledOnce()
+    expect(w.failures).toEqual([])
+    warn.mockRestore()
+  })
+
+  it('settles start() when stopped while the sessions are still connecting', async () => {
+    const w = wire(async (t) => grant(`token-${t}`))
+    const grants = Object.fromEntries(enVi.pair.map((t) => [t, grant(`start-${t}`)]))
+    let settled = false
+    const starting = w.manager.start(grants).then(() => {
+      settled = true
+    })
+    await flush()
+    expect(w.sockets).toHaveLength(2) // created, never opened
+    w.manager.stop()
+    await starting
+    expect(settled).toBe(true)
+    expect(w.closes).toEqual([])
+  })
+
+  it('closes the shared audio track on stop, so no audio context outlives the run', async () => {
+    const w = wire(async (t) => grant(`token-${t}`))
+    await startOpen(w)
+    expect(w.audio.closed).toBe(0)
+    w.manager.stop()
+    expect(w.audio.closed).toBe(1)
+  })
+
+  it('closes the shared audio track when the room moves on', async () => {
+    vi.useFakeTimers()
+    const w = wire(async (t) => grant(`fresh-${t}`), { adoptRenewal: () => 'moved' })
+    await startOpen(w)
+    w.sockets[0]!.close()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(w.dead).toEqual(['moved'])
+    expect(w.audio.closed).toBe(1)
   })
 })
 

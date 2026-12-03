@@ -89,6 +89,7 @@ export {
   RECONNECT_BASE_DELAY_MS,
   RECONNECT_MAX_ATTEMPTS,
   type LiveSessionManagerOptions,
+  type SessionErrorInfo,
   type SocketCloseInfo,
 } from './session/live-session.js'
 

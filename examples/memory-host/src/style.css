@@ -482,6 +482,19 @@ body {
   overflow-wrap: anywhere;
 }
 
+.link-button {
+  appearance: none;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--color-gold-ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 /* ── sign-in gate ───────────────────────────────────────────────────────────
    The stage is shown only once the server says who is signed in; until then
    the page is either this gate or blank (`pending`), never a working-looking

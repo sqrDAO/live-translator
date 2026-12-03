@@ -143,7 +143,10 @@ export class RecordingAudioFeed implements AudioFeed {
   push(base64Pcm16: string): void {
     this.pushed.push(base64Pcm16)
   }
-  close(): void {}
+  closed = 0
+  close(): void {
+    this.closed += 1
+  }
 }
 
 export interface Harness {

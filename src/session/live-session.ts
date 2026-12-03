@@ -88,12 +88,28 @@ export interface LiveSessionManagerOptions<G extends TokenGrant = TokenGrant> {
   onDead: (reason: FeedDeathReason) => void
   /** A transient failure worth surfacing: a mint that threw, a frame that could not be handled. */
   onFailure: (error: Error) => void
+  /**
+   * A server `error` event. Most are recoverable and the session stays open,
+   * so they are diagnostics, not failures; a session that does not survive
+   * one closes, and the close takes the failure path. Defaults to
+   * `console.warn`.
+   */
+  onSessionError?: (info: SessionErrorInfo) => void
 }
 
 interface LiveSession {
   socket: RealtimeChannel
   target: LangTag
   open: boolean
+  /** Settles the `openSession` promise; idempotent. */
+  settle: () => void
+}
+
+/** A server `error` event: reported for diagnostics, not as a failure. */
+export interface SessionErrorInfo {
+  target: LangTag
+  code?: string
+  message: string
 }
 
 interface ReconnectState {
@@ -171,6 +187,10 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
     // authority means another publisher may hold the room.
     this.cancelReconnects()
     this.detachSessions()
+    // The shared track's audio context goes with the feed: a host builds a
+    // new engine per run, and iOS caps the contexts a page may hold. The next
+    // `unlockAudioSync()` or `start()` builds a fresh one.
+    this.audio.close()
   }
 
   /**
@@ -207,6 +227,11 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
       } catch {
         // Already closing.
       }
+      // With its handlers detached, a channel still connecting would never
+      // settle `openSession`, and `start()` (or a reconnect) would await it
+      // forever. A WebRTC connect is seconds long, so a Stop tapped right
+      // after Start lands in exactly that window.
+      session.settle()
     }
     const keep = target ? this.sessions.filter((s) => s.target !== target) : []
     this.sessions.length = 0
@@ -223,7 +248,7 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
       // The session config was pinned into the client secret at mint time;
       // nothing is sent on open. `grant.sessionConfig` is for diagnostics.
       const socket = createChannel({ token: grant.token, track: this.audio.track() })
-      const session: LiveSession = { socket, target, open: false }
+      const session: LiveSession = { socket, target, open: false, settle: resolve }
       this.sessions.push(session)
 
       socket.onopen = () => {
@@ -386,6 +411,7 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
     this.stopped = true
     this.cancelReconnects()
     this.detachSessions()
+    this.audio.close()
     // 'moved' is the one death an automatic restart must never answer: the
     // room is legitimately someone else's now.
     if (!this.deadFired) {
@@ -450,10 +476,12 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
     if (parsed.sessionReady) return
     if (parsed.error) {
       // Most are recoverable and the session stays open; if it does not, its
-      // close takes the failure path.
-      this.options.onFailure(
-        new Error(`[${target}] ${parsed.error.code ? `${parsed.error.code}: ` : ''}${parsed.error.message}`),
-      )
+      // close takes the failure path. Not `onFailure`: a host banners those,
+      // and a repeated recoverable notice would read as a broken feed while
+      // captions are still publishing.
+      const info: SessionErrorInfo = { target, ...parsed.error }
+      if (this.options.onSessionError) this.options.onSessionError(info)
+      else console.warn('[live-translate] session error', info)
       return
     }
     if (parsed.closed) {
