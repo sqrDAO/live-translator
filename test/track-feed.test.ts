@@ -22,12 +22,12 @@ class FakeContext {
     return { duration: length / rate, getChannelData: () => data }
   }
   createBufferSource() {
-    const context = this
+    const started = this.started
     return {
       buffer: null as { duration: number } | null,
       connect() {},
       start(at: number) {
-        context.started.push({ at, duration: this.buffer!.duration })
+        started.push({ at, duration: this.buffer!.duration })
       },
     }
   }
