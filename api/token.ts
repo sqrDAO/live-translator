@@ -1,7 +1,7 @@
 /**
  * Vercel serverless mirror of the reference host's token endpoint.
  *
- * The deployed twin of `examples/memory-host/server.ts`: key in, token out,
+ * The deployed twin of `examples/memory-host/server.ts`: key in, client secret out,
  * never the key. It owns no protocol knowledge of its own — the pinned
  * session config and the mint call both come from `@sqrdao/live-translate`,
  * so this file cannot drift from the engine the way its predecessor did.
@@ -14,7 +14,6 @@
  */
 
 import { authorize, type Authorization } from './_auth.js'
-import { readSessionContext } from './_context.js'
 import { enVi } from '../src/lang/en-vi.js'
 import { enZh } from '../src/lang/en-zh.js'
 import type { LangTag, LanguagePack } from '../src/lang/types.js'
@@ -43,7 +42,12 @@ export const LANGUAGE_PACKS: Readonly<Record<string, LanguagePack>> = {
 }
 
 /** Vercel parses a JSON body for us; a raw string is still accepted. */
-type TokenBody = { pair?: unknown; target?: unknown; speakerLang?: unknown; context?: unknown }
+/**
+ * `speakerLang` and `context` are no longer read. Gemini pinned them into the
+ * session prompt; the OpenAI translation model takes no prompt. A page still
+ * sending them (a cached build) is served, not refused.
+ */
+type TokenBody = { pair?: unknown; target?: unknown }
 
 function parseBody(body: unknown): TokenBody | null {
   let parsed = body
@@ -88,7 +92,7 @@ export async function handleTokenRequest(input: {
     return { status: 405, body: { error: 'method not allowed' } }
   }
 
-  // Each mint spends the deployment's Gemini quota, so it is the thing the
+  // Each mint spends the deployment's OpenAI quota, so it is the thing the
   // sign-in protects: hiding the page alone would leave this callable by anyone
   // who has the URL.
   if (!input.authorization.ok) {
@@ -105,62 +109,35 @@ export async function handleTokenRequest(input: {
     return { status: 400, body: { error: `target must be ${oneOf(languages)}` } }
   }
 
-  // Optional: the operator-declared speaker language
-  // (caption-direction-control). Absent means Auto, and the session prompt
-  // keeps its per-utterance "translate, or repeat if already in the target"
-  // hedge. Present, it pins one unconditional job into the token.
-  //
-  // A value that is neither language is a 400 rather than a silent fall back
-  // to Auto: the caller asked for a direction, and a feed that quietly went
-  // back to guessing would look exactly like one that had not.
-  const declared = body?.speakerLang
-  const speakerLang = declared === undefined || declared === null ? null : readLang(declared, languages)
-  if (declared !== undefined && declared !== null && !speakerLang) {
-    return { status: 400, body: { error: `speakerLang must be ${oneOf(languages)}` } }
-  }
-
-  // Optional programme context (session title, speakers, names). Read before
-  // the key checks so a malformed one is the caller's 400 on every
-  // deployment, configured or not. Wrong shape is refused, an over-long
-  // name dropped, an over-long title cut at a word — `api/_context.ts` says why.
-  const reading = readSessionContext(body?.context)
-  if (!reading.ok) {
-    return { status: 400, body: { error: reading.error } }
-  }
-
   if (!input.apiKey) {
     // No localhost stub here. That path exists in the reference host so a UI
     // can be built without credentials; a deployed function is never the
     // place for it, and its loopback gate could not fire here anyway.
-    return { status: 500, body: { error: 'GEMINI_API_KEY is not configured' } }
+    return { status: 500, body: { error: 'OPENAI_API_KEY is not configured' } }
   }
 
   // Named separately from the mint failure below: an unset model is a
   // deployment that was never configured, not an upstream that refused.
   // ADR-001 — the model is verified per deployment, never assumed.
   if (!input.model || !input.model.trim()) {
-    return { status: 500, body: { error: 'GEMINI_LIVE_MODEL is not configured' } }
+    return { status: 500, body: { error: 'OPENAI_TRANSLATE_MODEL is not configured' } }
   }
 
   try {
-    // The two engine-owned steps: build the pinned config for this target and
-    // mint a single-use token against it. The context is the operator's,
-    // carried on every mint the page makes — reconnects included, since each
-    // single-use token pins its own copy of the instruction.
+    // The two engine-owned steps: build the pinned session for this target
+    // and mint a client secret against it.
     const mint = input.mint ?? mintSessionToken
     const grant = await mint({
       apiKey: input.apiKey,
       model: input.model,
       languages,
       target,
-      ...(speakerLang ? { speakerLang } : {}),
-      ...(reading.context ? { context: reading.context } : {}),
     })
     return { status: 200, body: { token: grant.token, sessionConfig: grant.sessionConfig } }
   } catch (error) {
     // The upstream body may echo request details; it is logged, never returned.
     console.error('[token] mint failed:', error)
-    return { status: 500, body: { error: 'failed to mint ephemeral token' } }
+    return { status: 500, body: { error: 'failed to mint client secret' } }
   }
 }
 
@@ -185,8 +162,8 @@ export default async function handler(req: ServerlessRequest, res: ServerlessRes
       { authorization: Array.isArray(header) ? header[0] : header, host: null, developmentEnvironment: false },
       process.env,
     ),
-    apiKey: process.env.GEMINI_API_KEY,
-    model: process.env.GEMINI_LIVE_MODEL,
+    apiKey: process.env.OPENAI_API_KEY,
+    model: process.env.OPENAI_TRANSLATE_MODEL,
   })
   res.status(result.status).json(result.body)
 }

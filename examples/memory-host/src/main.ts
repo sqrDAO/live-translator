@@ -3,12 +3,14 @@ import './style.css'
 import {
   DEFAULT_DEVICE_STORAGE_KEY,
   LiveTranslateEngine,
+  createWebRtcChannel,
   type CaptureDiagnostics,
   type LangTag,
   type LanguagePack,
   type LatencyReport,
-  type LiveSessionContext,
   type MintToken,
+  type RealtimeChannel,
+  type RealtimeChannelInput,
 } from '@sqrdao/live-translate'
 import { enVi } from '@sqrdao/live-translate/lang/en-vi'
 import { enZh } from '@sqrdao/live-translate/lang/en-zh'
@@ -35,14 +37,6 @@ import {
   type AuthState,
 } from './auth'
 import { MemorySink, type StoredUtterance } from './memory-sink'
-import {
-  detailsContext,
-  detailsSummary,
-  limitsText,
-  saveDetails,
-  storedDetails,
-  type SessionDetails,
-} from './session-details'
 import { bindThemeToggle } from './theme'
 import { createMintToken } from './token-client'
 import { TranscriptHistory, TranscriptArchive, TRANSCRIPT_PREFIX, TRANSCRIPT_DELETE_PREFIX, transcriptText, type TranscriptRecorder, type TranscriptSession } from './transcript-history'
@@ -76,21 +70,19 @@ let pairId = rememberedPair()
  * Auto runs both sessions and lets the engine infer the source per utterance,
  * which is right for a two-way conversation and wrong for a talk: one
  * mislabelled utterance puts a caption on the wrong side of the pair. A
- * declared direction removes the inference — the engine labels every
- * utterance with it, and the token pins the model to a single unconditional
- * job (`speakerLang` in the session prompt) instead of deciding per turn
- * whether to translate or repeat.
+ * declared direction removes the inference: the engine labels every
+ * utterance with it. The model is not told (the OpenAI translation model
+ * takes no prompt) and still detects the spoken language itself.
  */
 let speakerLang: LangTag | null = null
 
 /**
- * The engine's mint hook for one run, with that run's pair, direction and
- * session details fixed in (see `token-client.ts` for why per engine). Edits
- * to the details wait for the next start, and the help text says so.
+ * The engine's mint hook for one run, with that run's pair fixed in (see
+ * `token-client.ts` for why per engine).
  */
 function mintTokenForRun(): MintToken {
   return createMintToken(
-    { pair: pairId, speakerLang, context: currentDetailsContext() },
+    { pair: pairId },
     {
       fetch: (url, init) => fetch(url, init),
       // Fetched per mint: Firebase refreshes it near its one-hour expiry, so a
@@ -169,10 +161,10 @@ let lastLatency: LatencyReport | null = null
 let lastPaintedAt = 0
 
 /**
- * What the sockets are doing, counted by wrapping `createSocket`.
+ * What the sessions are doing, counted by wrapping `createChannel`.
  *
  * Audio leaving the microphone proves nothing on its own: a session that
- * opens and is closed by the server on its setup frame reconnects behind the
+ * opens and is closed by the server straight away reconnects behind the
  * status line, so the feed reads "đang dịch" while every chunk is dropped
  * into a socket that is not there. `frames` separates that from a session
  * that is connected and simply has nothing to say.
@@ -192,22 +184,41 @@ const freshWire = (): Wire => ({ sockets: 0, frames: 0, closes: 0, lastClose: ''
  */
 let wire = freshWire()
 
-function createSocket(url: string): WebSocket {
-  const socket = new WebSocket(url)
+function createChannel(input: RealtimeChannelInput): RealtimeChannel {
+  const inner = createWebRtcChannel(input)
   const run = wire
   run.sockets += 1
-  socket.addEventListener('message', () => {
-    if (run !== wire) return
-    run.frames += 1
-    paint()
-  })
-  socket.addEventListener('close', (event) => {
-    if (run !== wire) return
-    run.closes += 1
-    run.lastClose = `${event.code}${event.reason ? ` ${event.reason}` : ''}`
-    paint(true)
-  })
-  return socket
+  // The manager assigns the handlers after this returns, so the counting
+  // sits between the real connection and whatever it assigns.
+  const outer: RealtimeChannel = {
+    get readyState() {
+      return inner.readyState
+    },
+    onopen: null,
+    onmessage: null,
+    onerror: null,
+    onclose: null,
+    send: (data) => inner.send(data),
+    close: () => inner.close(),
+  }
+  inner.onopen = () => outer.onopen?.()
+  inner.onerror = () => outer.onerror?.()
+  inner.onmessage = (event) => {
+    if (run === wire) {
+      run.frames += 1
+      paint()
+    }
+    outer.onmessage?.(event)
+  }
+  inner.onclose = (event) => {
+    if (run === wire) {
+      run.closes += 1
+      run.lastClose = `${event?.code ?? ''}${event?.reason ? ` ${event.reason}` : ''}`.trim()
+      paint(true)
+    }
+    outer.onclose?.(event)
+  }
+  return outer
 }
 
 function renderDiagnostics(d: CaptureDiagnostics): void {
@@ -500,7 +511,7 @@ function start(): void {
     onLatency: (report) => { lastLatency = report; paint() },
     sink,
     mintToken: mintTokenForRun(),
-    createSocket,
+    createChannel,
     // Fixed for this engine's lifetime, which is why changing it restarts.
     ...(speakerLang ? { forcedSourceLang: speakerLang } : {}),
     onSocketClose: (info) => console.warn('[socket closed]', info),
@@ -609,50 +620,6 @@ function restartIfRunning(): void {
 pairSel.value = pairId
 buildDirectionButtons()
 renderDirection()
-
-// --- Session details ---------------------------------------------------------
-// Read when each engine is built (`mintTokenForRun`), so edits apply on the
-// next start. The help text's limits come from the server's own constants.
-const detailsTitle = $<HTMLInputElement>('#details-title')
-const detailsSpeakers = $<HTMLTextAreaElement>('#details-speakers')
-const detailsGlossary = $<HTMLTextAreaElement>('#details-glossary')
-const detailsState = $('#details-state')
-$('#details-limits').textContent = limitsText()
-
-function currentDetails(): SessionDetails {
-  return { title: detailsTitle.value, speakers: detailsSpeakers.value, glossary: detailsGlossary.value }
-}
-
-function currentDetailsContext(): LiveSessionContext | null {
-  return detailsContext(currentDetails())
-}
-
-const remembered = storedDetails(() => window.localStorage)
-detailsTitle.value = remembered.title
-detailsSpeakers.value = remembered.speakers
-detailsGlossary.value = remembered.glossary
-detailsState.textContent = detailsSummary(remembered)
-
-// Saved 300 ms after typing stops rather than per keystroke: a JSON
-// stringify and a synchronous storage write on every key is wasted work on a
-// slow phone mid-event. `change` (blur) and `pagehide` flush at once, so
-// nothing typed is lost to a quick reload.
-let saveTimer: ReturnType<typeof setTimeout> | null = null
-function flushDetails(): void {
-  if (saveTimer !== null) clearTimeout(saveTimer)
-  saveTimer = null
-  saveDetails(() => window.localStorage, currentDetails())
-}
-const detailsPanel = $('#session-details')
-detailsPanel.addEventListener('input', () => {
-  detailsState.textContent = detailsSummary(currentDetails())
-  if (saveTimer !== null) clearTimeout(saveTimer)
-  saveTimer = setTimeout(flushDetails, 300)
-})
-detailsPanel.addEventListener('change', flushDetails)
-window.addEventListener('pagehide', () => {
-  if (saveTimer !== null) flushDetails()
-})
 
 // --- Sign-in -----------------------------------------------------------------
 // The server is the gate (`/api/token` mints for approved callers only); this

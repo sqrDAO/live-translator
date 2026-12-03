@@ -1,6 +1,6 @@
 # The PROTOCOL CAVEAT case: a direction drops, and every reconnect is accepted
-# and then closed on the setup frame. The attempt budget must stay bounded —
-# recovery is a server MESSAGE, never an onopen.
+# and then closed at once. The attempt budget must stay bounded —
+# recovery is a transcript, never an onopen.
 {"atMs": 0, "close": {"target": "vi", "code": 1006}}
 {"atMs": 1100, "reopen": {"target": "vi"}}
 {"atMs": 1150, "close": {"target": "vi", "code": 1006}}

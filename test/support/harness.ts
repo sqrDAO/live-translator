@@ -1,11 +1,16 @@
 /**
  * Test doubles shared across the suite. No network, no credentials, no
- * emulator: a stub socket behind the `createSocket` seam, a recording sink,
- * and helpers that build an engine driven entirely by the test.
+ * emulator: a stub channel behind the `createChannel` seam, a recording audio
+ * feed, a recording sink, and helpers that build an engine driven entirely by
+ * the test.
  */
 
+import type { AudioFeed } from '../../src/audio/track-feed'
+
+import { vi } from 'vitest'
+
 import { enVi } from '../../src/lang/en-vi'
-import { LiveTranslateEngine, type EngineOptions } from '../../src/engine'
+import { IDLE_FINALIZE_MS, IDLE_POLL_INTERVAL_MS, LiveTranslateEngine, type EngineOptions } from '../../src/engine'
 import type {
   CaptionSink,
   FeedStatus,
@@ -15,14 +20,16 @@ import type {
 } from '../../src/sink'
 
 /**
- * A Live socket the test drives by hand. Stands in for a real Gemini session,
- * which needs credentials and network access no test environment has.
+ * A realtime channel the test drives by hand. Stands in for a real OpenAI
+ * translation session over WebRTC, which needs credentials and network
+ * access no test environment has. Named for the socket surface it mimics.
  */
 export class StubSocket {
   static readonly OPEN = 1
   static instances: StubSocket[] = []
 
-  readonly url: string
+  /** The client secret it was opened with. */
+  readonly token: string
   readonly sent: string[] = []
   readyState = 0
   closed = false
@@ -31,8 +38,8 @@ export class StubSocket {
   onerror: (() => void) | null = null
   onclose: ((event?: { code?: number; reason?: string }) => void) | null = null
 
-  constructor(url: string) {
-    this.url = url
+  constructor(token: string) {
+    this.token = token
     StubSocket.instances.push(this)
   }
 
@@ -46,9 +53,14 @@ export class StubSocket {
     this.onopen?.()
   }
 
-  /** Delivers one frame as a JSON string, the shape the browser gives us. */
+  /**
+   * Delivers one event as a JSON string, the shape the data channel gives
+   * us. An array is delivered as one event per element, in order.
+   */
   receive(payload: unknown): void {
-    this.onmessage?.({ data: JSON.stringify(payload) })
+    for (const event of Array.isArray(payload) ? payload : [payload]) {
+      this.onmessage?.({ data: JSON.stringify(event) })
+    }
   }
 
   close(event?: { code?: number; reason?: string }): void {
@@ -118,8 +130,28 @@ export class RecordingSink implements CaptionSink {
   }
 }
 
+/** An `AudioFeed` that records what it was given; there is no audio stack here. */
+export class RecordingAudioFeed implements AudioFeed {
+  readonly pushed: string[] = []
+  unlocked = 0
+  unlockSync(): void {
+    this.unlocked += 1
+  }
+  track(): MediaStreamTrack | null {
+    return null
+  }
+  push(base64Pcm16: string): void {
+    this.pushed.push(base64Pcm16)
+  }
+  closed = 0
+  close(): void {
+    this.closed += 1
+  }
+}
+
 export interface Harness {
   engine: LiveTranslateEngine
+  audio: RecordingAudioFeed
   sink: RecordingSink
   errors: Error[]
   mint: MintToken & { calls: string[] }
@@ -146,22 +178,24 @@ export function makeHarness(overrides: Partial<EngineOptions> = {}): Harness {
   const sink = new RecordingSink()
   const errors: Error[] = []
   const mint = recordingMint()
+  const audio = new RecordingAudioFeed()
   const engine = new LiveTranslateEngine({
     languages: enVi,
     sink,
     mintToken: mint,
-    createSocket: (url) => new StubSocket(url) as unknown as WebSocket,
+    createChannel: ({ token }) => new StubSocket(token),
+    audioFeed: audio,
     onError: (error) => errors.push(error),
     ...overrides,
   })
-  return { engine, sink, errors, mint }
+  return { engine, audio, sink, errors, mint }
 }
 
 /**
  * Starts an engine and opens its two stub sockets. Returns them as
  * `[vi, en]` — the pair is `['en','vi']` (English first, so the pinned
  * instruction reads "English/Vietnamese"), so the sockets are found by their
- * token URL rather than by open order. `microphone: false` — the test feeds
+ * token rather than by open order. `microphone: false` — the test feeds
  * `pushAudio` itself.
  */
 export async function start(
@@ -173,27 +207,30 @@ export async function start(
   const fresh = StubSocket.instances.slice(-2)
   for (const socket of fresh) socket.open()
   await starting
-  const vi = fresh.find((s) => s.url.includes('-vi'))!
-  const en = fresh.find((s) => s.url.includes('-en'))!
+  const vi = fresh.find((s) => s.token.includes('-vi'))!
+  const en = fresh.find((s) => s.token.includes('-en'))!
   return [vi, en]
 }
 
 /**
- * A Live frame carrying an input transcript, the model's translation, or both.
- *
- * The translation is a `modelTurn` text part — the shape a TEXT-modality
- * session actually sends. It used to be authored as `outputTranscription`,
- * which is the audio-modality shape, and that mismatch hid a defect where the
- * engine parsed nothing and published nothing.
+ * The events for an input transcript delta, a translation delta, or both,
+ * in that order. OpenAI sends them as separate events; `StubSocket.receive`
+ * delivers the array one event at a time.
  */
-export function liveMessage(input: string, output: string, turnComplete = false): Record<string, unknown> {
-  return {
-    serverContent: {
-      ...(input ? { inputTranscription: { text: input } } : {}),
-      ...(output ? { modelTurn: { parts: [{ text: output }] } } : {}),
-      ...(turnComplete ? { turnComplete: true } : {}),
-    },
-  }
+export function liveMessage(input: string, output: string): Array<Record<string, unknown>> {
+  return [
+    ...(input ? [{ type: 'session.input_transcript.delta', delta: input }] : []),
+    ...(output ? [{ type: 'session.output_transcript.delta', delta: output }] : []),
+  ]
+}
+
+/**
+ * Ends the open turns the only way the protocol does: by going idle. Needs
+ * fake timers, installed before the engine started.
+ */
+export async function retire(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(IDLE_FINALIZE_MS + IDLE_POLL_INTERVAL_MS)
+  await flush()
 }
 
 /** Drains queued microtasks without advancing any timer. */

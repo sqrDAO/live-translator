@@ -1,7 +1,8 @@
 # Transcription frames are incremental deltas, not cumulative snapshots
-# (protocol observed 2026-08-10). Three EN-speaker deltas must publish as one
-# sentence, not three, and the EN passthrough completing retires it as final.
-{"atMs": 0, "target": "vi", "frame": {"serverContent": {"inputTranscription": {"text": "Hello everyone,"}, "modelTurn": {"parts": [{"text": "Xin chào mọi người,"}]}}}}
-{"atMs": 300, "target": "vi", "frame": {"serverContent": {"inputTranscription": {"text": " and welcome to the"}, "modelTurn": {"parts": [{"text": " và chào mừng đến"}]}}}}
-{"atMs": 600, "target": "vi", "frame": {"serverContent": {"inputTranscription": {"text": " annual forum."}, "modelTurn": {"parts": [{"text": " diễn đàn thường niên."}]}, "turnComplete": true}}}
-{"atMs": 700, "target": "en", "frame": {"serverContent": {"inputTranscription": {"text": "Hello everyone, and welcome to the annual forum."}, "modelTurn": {"parts": [{"text": "Hello everyone, and welcome to the annual forum."}]}, "turnComplete": true}}}
+# (Gemini, observed 2026-08-10; OpenAI documents its transcript events as
+# append-only deltas too). Three EN-speaker deltas must publish as one
+# sentence, not three; the turn going idle retires it as final.
+{"atMs": 0, "target": "vi", "frame": [{"type": "session.input_transcript.delta", "delta": "Hello everyone,"}, {"type": "session.output_transcript.delta", "delta": "Xin chào mọi người,"}]}
+{"atMs": 300, "target": "vi", "frame": [{"type": "session.input_transcript.delta", "delta": " and welcome to the"}, {"type": "session.output_transcript.delta", "delta": " và chào mừng đến"}]}
+{"atMs": 600, "target": "vi", "frame": [{"type": "session.input_transcript.delta", "delta": " annual forum."}, {"type": "session.output_transcript.delta", "delta": " diễn đàn thường niên."}]}
+{"atMs": 700, "target": "en", "frame": [{"type": "session.input_transcript.delta", "delta": "Hello everyone, and welcome to the annual forum."}, {"type": "session.output_transcript.delta", "delta": "Hello everyone, and welcome to the annual forum."}]}

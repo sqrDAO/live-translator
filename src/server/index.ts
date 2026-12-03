@@ -1,16 +1,14 @@
 /**
  * `@sqrdao/live-translate/server` — Node only. Never reaches browser code.
  *
- * Takes an API key and returns an ephemeral token; it never returns the key.
+ * Takes an API key and returns a short-lived client secret; it never returns the key.
  */
 
 export {
-  AUTH_TOKENS_ENDPOINT,
-  TOKEN_MINUTES,
+  CLIENT_SECRETS_ENDPOINT,
   createDevStubToken,
   devStubTokenAllowed,
   isLoopbackHost,
-  isoMinutesFromNow,
   mintEphemeralToken,
   mintSessionToken,
   type FetchLike,
@@ -21,13 +19,12 @@ export {
 } from './token.js'
 
 export {
+  DEFAULT_TRANSCRIPTION_MODEL,
   TURN_SILENCE_MS,
   assertModelConfigured,
   buildLiveSessionConfig,
-  buildTokenConstraints,
   type LiveSessionConfigInput,
-  type LiveSessionContext,
-} from '../gemini/config.js'
+} from '../openai/config.js'
 
 export {
   assertLanguagePair,

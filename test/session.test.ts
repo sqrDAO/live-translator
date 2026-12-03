@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { enVi } from '../src/lang/en-vi'
 import { LiveSessionManager, type LiveSessionManagerOptions } from '../src/session/live-session'
-import { StubSocket } from './support/harness'
+import { RecordingAudioFeed, StubSocket } from './support/harness'
 import type { TokenGrant } from '../src/sink'
 
 afterEach(() => {
@@ -18,6 +18,7 @@ interface Wired {
   closes: Array<{ target: string; code?: number; reason?: string }>
   failures: string[]
   mint: ReturnType<typeof vi.fn>
+  audio: RecordingAudioFeed
 }
 
 function wire(
@@ -30,14 +31,16 @@ function wire(
   const closes: Array<{ target: string; code?: number; reason?: string }> = []
   const failures: string[] = []
   const mint = vi.fn(mintImpl)
+  const audio = new RecordingAudioFeed()
   const manager = new LiveSessionManager({
     pair: enVi.pair,
     mintToken: mint,
-    createSocket: (url) => {
-      const socket = new StubSocket(url)
+    createChannel: ({ token }) => {
+      const socket = new StubSocket(token)
       sockets.push(socket)
-      return socket as unknown as WebSocket
+      return socket
     },
+    audio,
     authorityValid: () => true,
     adoptRenewal: () => 'renewed',
     onMessage: () => {},
@@ -48,7 +51,7 @@ function wire(
     onFailure: (error) => failures.push(error.message),
     ...overrides,
   })
-  return { manager, sockets, reconnected, dead, closes, failures, mint }
+  return { manager, sockets, reconnected, dead, closes, failures, mint, audio }
 }
 
 const grant = (token: string, sessionConfig: Record<string, unknown> = {}): TokenGrant => ({ token, sessionConfig })
@@ -68,16 +71,78 @@ async function startOpen(w: Wired): Promise<void> {
   await starting
 }
 
-describe('the constrained endpoint and the setup frame', () => {
-  it('opens BidiGenerateContentConstrained with the token in access_token', async () => {
+describe('opening a session', () => {
+  it('opens one channel per target with that target\'s client secret, and sends nothing on open', async () => {
     const w = wire(async (t) => grant(`token-${t}`))
     await startOpen(w)
-    for (const socket of w.sockets) {
-      expect(socket.url).toContain('.GenerativeService.BidiGenerateContentConstrained?access_token=')
-      expect(socket.url).not.toContain('BidiGenerateContent?')
-    }
-    // First connect: the setup is exactly the pinned config, no handle.
-    expect(w.sockets[0]!.sent[0]).toBe(JSON.stringify({ setup: {} }))
+    expect(w.sockets.map((socket) => socket.token).sort()).toEqual(['start-en', 'start-vi'])
+    // The session is pinned into the secret; there is no setup frame.
+    for (const socket of w.sockets) expect(socket.sent).toEqual([])
+  })
+
+  it('feeds audio once, to the track both sessions share', async () => {
+    const w = wire(async (t) => grant(`token-${t}`))
+    await startOpen(w)
+    w.manager.sendAudio('chunk')
+    expect(w.audio.pushed).toEqual(['chunk'])
+    w.manager.stop()
+    w.manager.sendAudio('after-stop')
+    expect(w.audio.pushed).toEqual(['chunk'])
+  })
+
+  it('reports an error event as a diagnostic, not a failure, and keeps the session', async () => {
+    const errors: unknown[] = []
+    const w = wire(async (t) => grant(`token-${t}`), { onSessionError: (info) => errors.push(info) })
+    await startOpen(w)
+    w.sockets[0]!.receive({ type: 'error', error: { code: 'bad_audio', message: 'nope' } })
+    await flush()
+    expect(errors).toEqual([{ target: enVi.pair[0], code: 'bad_audio', message: 'nope' }])
+    expect(w.failures).toEqual([])
+    expect(w.manager.openCount).toBe(2)
+  })
+
+  it('warns on the console when the host takes no session errors', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const w = wire(async (t) => grant(`token-${t}`))
+    await startOpen(w)
+    w.sockets[0]!.receive({ type: 'error', error: { message: 'slow down' } })
+    await flush()
+    expect(warn).toHaveBeenCalledOnce()
+    expect(w.failures).toEqual([])
+    warn.mockRestore()
+  })
+
+  it('settles start() when stopped while the sessions are still connecting', async () => {
+    const w = wire(async (t) => grant(`token-${t}`))
+    const grants = Object.fromEntries(enVi.pair.map((t) => [t, grant(`start-${t}`)]))
+    let settled = false
+    const starting = w.manager.start(grants).then(() => {
+      settled = true
+    })
+    await flush()
+    expect(w.sockets).toHaveLength(2) // created, never opened
+    w.manager.stop()
+    await starting
+    expect(settled).toBe(true)
+    expect(w.closes).toEqual([])
+  })
+
+  it('closes the shared audio track on stop, so no audio context outlives the run', async () => {
+    const w = wire(async (t) => grant(`token-${t}`))
+    await startOpen(w)
+    expect(w.audio.closed).toBe(0)
+    w.manager.stop()
+    expect(w.audio.closed).toBe(1)
+  })
+
+  it('closes the shared audio track when the room moves on', async () => {
+    vi.useFakeTimers()
+    const w = wire(async (t) => grant(`fresh-${t}`), { adoptRenewal: () => 'moved' })
+    await startOpen(w)
+    w.sockets[0]!.close()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(w.dead).toEqual(['moved'])
+    expect(w.audio.closed).toBe(1)
   })
 })
 
@@ -92,7 +157,7 @@ describe('reconnect budget', () => {
     await vi.advanceTimersByTimeAsync(1_000)
     expect(w.mint).toHaveBeenCalledExactlyOnceWith(enVi.pair[0])
     const reopened = w.sockets.at(-1)!
-    expect(reopened.url).toContain('fresh-')
+    expect(reopened.token).toContain('fresh-')
     reopened.open()
     await flush()
     expect(w.reconnected).toHaveLength(1)
@@ -124,7 +189,7 @@ describe('reconnect budget', () => {
     expect(w.manager.openCount).toBe(1)
   })
 
-  it('stays bounded when the endpoint accepts the handshake and closes on the setup frame', async () => {
+  it('stays bounded when the endpoint accepts the connection and closes it at once', async () => {
     // The PROTOCOL CAVEAT case: onopen then onclose, no message. Resetting the
     // attempt counter at onopen would turn the 5-attempt bound into a loop.
     vi.useFakeTimers()
@@ -143,7 +208,7 @@ describe('reconnect budget', () => {
     expect(w.mint.mock.calls.filter(([t]) => t === a).length).toBeLessThanOrEqual(5)
   })
 
-  it('resets the attempt budget on the first server MESSAGE, not on open', async () => {
+  it('resets the attempt budget on the first transcript, not on open or session.created', async () => {
     vi.useFakeTimers()
     const w = wire(async (t) => grant(`f-${t}`))
     await startOpen(w)
@@ -153,7 +218,7 @@ describe('reconnect budget', () => {
       const latest = w.sockets.at(-1)!
       if (!latest.closed && latest !== w.sockets[1]) {
         latest.open()
-        latest.receive({ sessionResumptionUpdate: { newHandle: `H${cycle}`, resumable: true } })
+        latest.receive({ type: 'session.created', session: {} })
         await flush()
         latest.close()
       }
@@ -164,34 +229,16 @@ describe('reconnect budget', () => {
   })
 })
 
-describe('resumption and goAway', () => {
-  it('presents the newest resumable handle when it reopens a dropped direction', async () => {
+describe('session.closed rotation', () => {
+  it('rotates the session on session.closed instead of waiting for the close', async () => {
     vi.useFakeTimers()
     const w = wire(async (t) => grant(`fresh-${t}`))
     await startOpen(w)
-    w.sockets[0]!.receive({ sessionResumptionUpdate: { newHandle: 'H1', resumable: true } })
-    w.sockets[0]!.receive({ sessionResumptionUpdate: { newHandle: 'H2', resumable: false } })
-    await flush()
-
-    w.sockets[0]!.close()
-    await vi.advanceTimersByTimeAsync(1_000)
-    const reopened = w.sockets.at(-1)!
-    reopened.open()
-    expect(JSON.parse(reopened.sent[0]!)).toEqual({ setup: { sessionResumption: { handle: 'H1' } } })
-  })
-
-  it('rotates the connection on goAway instead of waiting for the close', async () => {
-    vi.useFakeTimers()
-    const w = wire(async (t) => grant(`fresh-${t}`))
-    await startOpen(w)
-    w.sockets[0]!.receive({ sessionResumptionUpdate: { newHandle: 'H1', resumable: true } })
-    w.sockets[0]!.receive({ goAway: { timeLeft: '10s' } })
+    w.sockets[0]!.receive({ type: 'session.closed' })
     await flush()
     await vi.advanceTimersByTimeAsync(1_000)
     expect(w.mint).toHaveBeenCalledExactlyOnceWith(enVi.pair[0])
-    const reopened = w.sockets.at(-1)!
-    reopened.open()
-    expect(JSON.parse(reopened.sent[0]!)).toEqual({ setup: { sessionResumption: { handle: 'H1' } } })
+    w.sockets.at(-1)!.open()
     // The predecessor is detached by the replacement, not left half-open.
     expect(w.sockets[0]!.closed).toBe(true)
   })
@@ -201,7 +248,7 @@ describe('resumption and goAway', () => {
     const w = wire(async (t) => grant(`fresh-${t}`))
     await startOpen(w)
     const before = w.sockets.length
-    w.sockets[0]!.receive({ goAway: { timeLeft: '10s' } })
+    w.sockets[0]!.receive({ type: 'session.closed' })
     await flush()
     // No timer advance: "on our own clock" means now, not one backoff step.
     expect(w.sockets.length).toBe(before + 1)
@@ -220,7 +267,7 @@ describe('resumption and goAway', () => {
     expect(w.manager.openCount).toBe(2)
 
     const rotating = w.sockets[0]!
-    rotating.receive({ goAway: { timeLeft: '10s' } })
+    rotating.receive({ type: 'session.closed' })
     await flush()
     // Still open: the server has announced the close, not performed it.
     expect(w.manager.openCount).toBe(2)
@@ -238,8 +285,8 @@ describe('resumption and goAway', () => {
   })
 
   it('does not spend the reconnect budget on routine rotations', async () => {
-    // caption-session-survives-90-minutes. `goAway` is routine — roughly every
-    // ten minutes per connection — so nine of them is a ~90-minute session.
+    // caption-session-survives-90-minutes. A server-ended session is routine
+    // (Gemini's `goAway` came every ~10 minutes), so nine of them is a long one.
     // Routed through `scheduleReconnect` each one incremented `attempts`,
     // which resets only on a delivered transcript *message*; a feed carrying
     // none (a break, or the model correctly emitting nothing against the
@@ -249,12 +296,12 @@ describe('resumption and goAway', () => {
     const w = wire(async (t) => grant(`fresh-${t}`))
     await startOpen(w)
     const latestFor = (target: string): StubSocket =>
-      w.sockets.filter((socket) => socket.url.endsWith(`-${target}`)).at(-1)!
+      w.sockets.filter((socket) => socket.token.endsWith(`-${target}`)).at(-1)!
 
     for (let cycle = 0; cycle < 9; cycle += 1) {
       for (const target of enVi.pair) {
         const rotating = latestFor(target)
-        rotating.receive({ goAway: { timeLeft: '10s' } })
+        rotating.receive({ type: 'session.closed' })
         await flush()
         // The server follows through on the announced close; the replacement
         // is already up, so this must not read as a failure.
@@ -287,10 +334,10 @@ describe('resumption and goAway', () => {
     })
     await startOpen(w)
     for (const target of enVi.pair) {
-      const socket = w.sockets.filter((s) => s.url.endsWith(`-${target}`)).at(-1)!
-      socket.receive({ goAway: { timeLeft: '10s' } })
+      const socket = w.sockets.filter((s) => s.token.endsWith(`-${target}`)).at(-1)!
+      socket.receive({ type: 'session.closed' })
       await flush()
-      w.sockets.filter((s) => s.url.endsWith(`-${target}`)).at(-1)!.open()
+      w.sockets.filter((s) => s.token.endsWith(`-${target}`)).at(-1)!.open()
       await flush()
     }
     down = true

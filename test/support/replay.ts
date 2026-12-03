@@ -8,7 +8,7 @@
  * sink recorded — assertions are on the published stream, never on engine
  * internals.
  *
- * NO fixture is recorded from a real session. Raw Live frames are spoken
+ * NO fixture is recorded from a real session. Raw session events are spoken
  * content; fixtures are authored from the protocol facts written into the
  * engine, the session manager and the merge. The rehearsal, not the suite, is
  * where the model's real frames are confirmed (ADR-001).
@@ -20,7 +20,7 @@ import { vi } from 'vitest'
 
 import { enVi } from '../../src/lang/en-vi'
 import { LiveTranslateEngine, type EngineOptions } from '../../src/engine'
-import { flush, RecordingSink, StubSocket } from './harness'
+import { flush, RecordingAudioFeed, RecordingSink, StubSocket } from './harness'
 import type { LangTag } from '../../src/lang/types'
 
 export interface ReplayRecord {
@@ -36,8 +36,6 @@ export interface ReplayRecord {
 export interface ReplayResult {
   sink: RecordingSink
   errors: Error[]
-  /** The setup frame each socket sent, in creation order, parsed. */
-  setups: Array<Record<string, unknown>>
   socketCount: number
 }
 
@@ -69,7 +67,7 @@ export async function replay(
   const base = Date.now()
 
   const socketFor = (target: LangTag, requireClosedPredecessor = false): StubSocket | undefined => {
-    const forTarget = StubSocket.instances.filter((s) => s.url.includes(`token-${target}`))
+    const forTarget = StubSocket.instances.filter((s) => s.token === `token-${target}`)
     if (requireClosedPredecessor) return forTarget.find((s) => !s.closed && s.readyState !== StubSocket.OPEN)
     return forTarget.find((s) => s.readyState === StubSocket.OPEN)
   }
@@ -79,7 +77,8 @@ export async function replay(
       languages: enVi,
       sink,
       mintToken: mint,
-      createSocket: (url) => new StubSocket(url) as unknown as WebSocket,
+      createChannel: ({ token }) => new StubSocket(token),
+      audioFeed: new RecordingAudioFeed(),
       onError: (error) => errors.push(error),
       ...overrides,
     })
@@ -108,13 +107,8 @@ export async function replay(
     await vi.advanceTimersByTimeAsync(2_000)
     await flush()
 
-    const setups = StubSocket.instances
-      .map((s) => s.sent[0])
-      .filter((f): f is string => Boolean(f))
-      .map((f) => (JSON.parse(f) as { setup: Record<string, unknown> }).setup)
-
     await engine.stop()
-    return { sink, errors, setups, socketCount: StubSocket.instances.length }
+    return { sink, errors, socketCount: StubSocket.instances.length }
   } finally {
     vi.useRealTimers()
     StubSocket.reset()

@@ -1,46 +1,41 @@
 /**
  * Live session transport.
  *
- * Owns everything about the two Gemini Live sockets and nothing about what
- * their frames mean: the constrained endpoint, the `createSocket` seam, token
- * minting, the setup frame, resumption handles, `goAway`, per-target backoff,
- * ordered Blob decoding and close reporting. The engine consumes parsed text
- * frames and target status; it never touches a socket.
+ * Owns everything about the two OpenAI translation sessions and nothing
+ * about what their events mean: the `createChannel` seam, the shared audio
+ * track, token minting, `session.closed` rotation, per-target backoff,
+ * ordered decoding and close reporting. The engine consumes parsed text
+ * events and target status; it never touches a connection.
+ *
+ * The connections are WebRTC (`webrtc.ts`) behind a WebSocket-shaped
+ * surface, so the reconnect rules below, written and proven against Gemini
+ * Live sockets, carry over unchanged. Gemini's resumption handles have no
+ * counterpart: a reconnect is a fresh translation session.
  *
  * PROTOCOL CAVEAT (ADR-001): the message shape and the model name are
- * verified per deployment, never assumed from the pinned version. The protocol
- * has moved twice in this code's short life — `v1alpha/authTokens` was
- * removed, and the token constraint field was renamed — and if a fact in the
- * README disagrees with what the API does when probed, the API wins.
+ * verified per deployment, never assumed from the pinned version. If a fact
+ * in the README disagrees with what the API does when probed, the API wins.
  */
 
 import type { LangTag, LanguagePair } from '../lang/types.js'
 import { assertLanguagePair } from '../lang/types.js'
-import { parseLiveMessage, type ParsedLiveMessage } from '../gemini/frames.js'
+import { PcmTrackFeed, type AudioFeed } from '../audio/track-feed.js'
+import { parseLiveMessage, type ParsedLiveMessage } from '../openai/frames.js'
 import {
   isPublicationMoved,
   type FeedDeathReason,
   type MintToken,
   type TokenGrant,
 } from '../sink.js'
-
-/**
- * `BidiGenerateContentConstrained`, not `BidiGenerateContent`: ephemeral
- * tokens have their own WebSocket method, and presenting one to the plain
- * method closes the socket with 1008 "Method doesn't allow unregistered
- * callers" (probed 2026-08-10, fix-caption-live-socket-auth; the current
- * js-genai SDK switches methods the same way).
- */
-export const LIVE_ENDPOINT =
-  'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained'
+import { createWebRtcChannel, type CreateRealtimeChannel, type RealtimeChannel } from './webrtc.js'
 
 /**
  * Reconnect backoff (caption-publisher-reconnect): 1 s doubling to 16 s,
  * five attempts per target, ~31 s of trying before the feed is left in the
- * state it last reported rather than looping against a dead endpoint. How long
- * a Live session actually survives was measured afterwards (~10 minutes per
- * connection, announced by `goAway`), and the constants are sized to be safe
- * for a rare recovery path and a routine every-N-minutes event alike.
+ * state it last reported rather than looping against a dead endpoint. Sized
+ * against Gemini Live, whose connections rotated every ~10 minutes; OpenAI
+ * does not document a translation session's maximum length, so a rehearsal
+ * should measure it (ADR-001).
  */
 export const RECONNECT_BASE_DELAY_MS = 1_000
 export const RECONNECT_MAX_ATTEMPTS = 5
@@ -53,15 +48,17 @@ export interface SocketCloseInfo {
 
 export interface LiveSessionManagerOptions<G extends TokenGrant = TokenGrant> {
   pair: LanguagePair
-  /** Re-minted on every reconnect (`uses: 1`), and at start for any target without a grant. */
+  /** Re-minted on every reconnect, and at start for any target without a grant. */
   mintToken: MintToken<G>
   /**
-   * Defaults to the real `WebSocket` constructor. Injectable so a test can
-   * exercise the live-to-disconnected transition against a stub socket
-   * instead of a real Gemini Live session, which needs external credentials
+   * Defaults to a WebRTC connection (`webrtc.ts`). Injectable so a test can
+   * exercise the live-to-disconnected transition against a stub channel
+   * instead of a real translation session, which needs external credentials
    * and network access no test environment has.
    */
-  createSocket?: (url: string) => WebSocket
+  createChannel?: CreateRealtimeChannel
+  /** Where `sendAudio` chunks go; defaults to a `PcmTrackFeed`. */
+  audio?: AudioFeed
   /** May this feed still reconnect? A lapsed authority ends reconnection. */
   authorityValid: () => boolean
   /** After a re-mint: the same authority (`'renewed'`), or the room moved on (`'moved'`). */
@@ -91,12 +88,28 @@ export interface LiveSessionManagerOptions<G extends TokenGrant = TokenGrant> {
   onDead: (reason: FeedDeathReason) => void
   /** A transient failure worth surfacing: a mint that threw, a frame that could not be handled. */
   onFailure: (error: Error) => void
+  /**
+   * A server `error` event. Most are recoverable and the session stays open,
+   * so they are diagnostics, not failures; a session that does not survive
+   * one closes, and the close takes the failure path. Defaults to
+   * `console.warn`.
+   */
+  onSessionError?: (info: SessionErrorInfo) => void
 }
 
 interface LiveSession {
-  socket: WebSocket
+  socket: RealtimeChannel
   target: LangTag
   open: boolean
+  /** Settles the `openSession` promise; idempotent. */
+  settle: () => void
+}
+
+/** A server `error` event: reported for diagnostics, not as a failure. */
+export interface SessionErrorInfo {
+  target: LangTag
+  code?: string
+  message: string
 }
 
 interface ReconnectState {
@@ -120,29 +133,27 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
    * manager reconnects again instead of inheriting a spent counter. */
   private reconnectsCancelled = false
   /**
-   * Newest resumption handle per target (caption-session-resumption). A
-   * reconnect presents it so the resumed session keeps the model's
-   * conversational context. Instance state only, per target, never
-   * persisted: a handle can no more cross feeds than the manager can.
-   * Cleared by `start()` — a fresh publish is a fresh context.
-   */
-  private readonly resumptionHandles = new Map<LangTag, string | null>()
-  /**
    * Targets whose reconnection has given up for good. The feed is dead when
    * both are here; `deadFired` latches `onDead` to once per `start()`.
    */
   private readonly deadTargets = new Set<LangTag>()
   private deadFired = false
   private stopped = true
+  private readonly audio: AudioFeed
 
   constructor(private readonly options: LiveSessionManagerOptions<G>) {
     assertLanguagePair(options.pair)
     this.pair = options.pair
+    this.audio = options.audio ?? new PcmTrackFeed()
     for (const target of this.pair) {
       this.messageLanes.set(target, Promise.resolve())
       this.reconnects.set(target, { attempts: 0, timer: null })
-      this.resumptionHandles.set(target, null)
     }
+  }
+
+  /** Inside the user's gesture, before any await: starts the audio track's context. */
+  unlockAudioSync(): void {
+    this.audio.unlockSync()
   }
 
   /**
@@ -157,7 +168,6 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
     this.deadFired = false
     for (const target of this.pair) {
       this.reconnects.get(target)!.attempts = 0
-      this.resumptionHandles.set(target, null)
     }
 
     const minted = await Promise.all(
@@ -177,16 +187,20 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
     // authority means another publisher may hold the room.
     this.cancelReconnects()
     this.detachSessions()
+    // The shared track's audio context goes with the feed: a host builds a
+    // new engine per run, and iOS caps the contexts a page may hold. The next
+    // `unlockAudioSync()` or `start()` builds a fresh one.
+    this.audio.close()
   }
 
-  /** Sends one frame to every open socket. */
-  send(message: string): void {
+  /**
+   * Feeds one base64 PCM16 chunk to the shared track every session sends.
+   * Pushed whether or not a session is open, so a reconnecting session joins
+   * a stream that never stopped.
+   */
+  sendAudio(base64Pcm16: string): void {
     if (this.stopped) return
-    for (const session of this.sessions) {
-      if (session.open && session.socket.readyState === OPEN) {
-        session.socket.send(message)
-      }
-    }
+    this.audio.push(base64Pcm16)
   }
 
   /** How many targets currently have an open socket. */
@@ -213,6 +227,11 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
       } catch {
         // Already closing.
       }
+      // With its handlers detached, a channel still connecting would never
+      // settle `openSession`, and `start()` (or a reconnect) would await it
+      // forever. A WebRTC connect is seconds long, so a Stop tapped right
+      // after Start lands in exactly that window.
+      session.settle()
     }
     const keep = target ? this.sessions.filter((s) => s.target !== target) : []
     this.sessions.length = 0
@@ -221,42 +240,31 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
 
   private openSession(target: LangTag, grant: G): Promise<void> {
     return new Promise((resolve) => {
-      const setup = grant.sessionConfig
       // At most one socket per target: a predecessor still in the list (a
       // reconnect racing a slow close) is detached first.
       this.detachSessions(target)
 
-      const createSocket = this.options.createSocket ?? ((url: string) => new WebSocket(url))
-      const socket = createSocket(`${LIVE_ENDPOINT}?access_token=${encodeURIComponent(grant.token)}`)
-      const session: LiveSession = { socket, target, open: false }
+      const createChannel = this.options.createChannel ?? createWebRtcChannel
+      // The session config was pinned into the client secret at mint time;
+      // nothing is sent on open. `grant.sessionConfig` is for diagnostics.
+      const socket = createChannel({ token: grant.token, track: this.audio.track() })
+      const session: LiveSession = { socket, target, open: false, settle: resolve }
       this.sessions.push(session)
 
       socket.onopen = () => {
-        // The token already pins the model and config; the setup frame repeats
-        // it because the protocol requires one before any audio. A stored
-        // resumption handle (a reconnect, never a first connect) is layered on
-        // at send time — it cannot exist at mint time, so it is the one field
-        // the pinned config does not carry.
-        const handle = this.resumptionHandles.get(target)
-        socket.send(
-          JSON.stringify({
-            setup: handle ? { ...setup, sessionResumption: { handle } } : setup,
-          }),
-        )
         session.open = true
         // Deliberately NOT the end of the outage: `attempts` resets on the
-        // first *message* (see `handleMessage`), because an endpoint can
-        // accept the handshake and close on the setup frame, and treating
-        // the open as recovery unbounded the reconnect loop.
+        // first *transcript* (see `handleMessage`), because an endpoint can
+        // accept the connection and close it straight away, and treating the
+        // open as recovery unbounded the reconnect loop.
         resolve()
       }
 
-      socket.onmessage = (event) => {
-        // Stamped here, not in `handleMessage`. In Chrome the socket delivers
-        // Blobs, so `parseLiveMessage` awaits a `Blob.text()`, and the frame
-        // then waits behind this lane — reading the clock after both charges
-        // our own decode and queueing to "network and model", the figure the
-        // latency panel is used to argue about Gemini with.
+      socket.onmessage = (event: { data: unknown }) => {
+        // Stamped here, not in `handleMessage`. `parseLiveMessage` may await
+        // a `Blob.text()`, and the frame then waits behind this lane; reading
+        // the clock after both charges our own decode and queueing to
+        // "network and model", the figure the latency panel argues about.
         const receivedAt = Date.now()
         // Blob decoding is asynchronous. Keep each socket's frames in order so
         // a later string frame cannot overtake an earlier Blob frame.
@@ -277,7 +285,7 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
         resolve()
       }
 
-      socket.onclose = (event?: CloseEvent) => {
+      socket.onclose = (event?: { code?: number; reason?: string }) => {
         // A socket that closes without ever opening or erroring must still
         // settle the promise, or `start()`/`reattach` await forever — a gap
         // only constructible through the `createSocket` seam today, and a
@@ -303,8 +311,9 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
 
   /**
    * An announced rotation, NOT a failure (caption-session-survives-90-minutes).
-   * `goAway` is routine — roughly every ten minutes per connection — so it
-   * must not spend the reconnect budget: routed through `scheduleReconnect`
+   * The server ending a session (`session.closed`; Gemini's `goAway` before
+   * it) is routine, so it must not spend the reconnect budget: routed
+   * through `scheduleReconnect`
    * it incremented `attempts`, which resets only on a delivered *message*, so
    * a feed carrying no transcript frames (a break, or the model correctly
    * emitting nothing against the silence stream) walked the ladder to the
@@ -336,7 +345,7 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
     // socket down and report it, but never re-enter the failure path.
     for (const session of this.sessions) {
       if (session.target !== target) continue
-      session.socket.onclose = (event?: CloseEvent) => {
+      session.socket.onclose = (event?: { code?: number; reason?: string }) => {
         session.open = false
         if (this.stopped) return
         this.options.onSocketClose({
@@ -402,6 +411,7 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
     this.stopped = true
     this.cancelReconnects()
     this.detachSessions()
+    this.audio.close()
     // 'moved' is the one death an automatic restart must never answer: the
     // room is legitimately someone else's now.
     if (!this.deadFired) {
@@ -413,8 +423,8 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
   private async reattach(target: LangTag): Promise<void> {
     if (this.stopped) return
     try {
-      // A fresh mint every time: ephemeral tokens are `uses: 1`, so the token
-      // the dead socket was opened with cannot be presented again.
+      // A fresh mint every time: a client secret is short-lived, and the one
+      // the dead session was opened with may have expired.
       const minted = await this.options.mintToken(target)
       if (this.stopped) return
 
@@ -459,31 +469,34 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
   private async handleMessage(target: LangTag, data: unknown, receivedAt: number): Promise<void> {
     const parsed = await parseLiveMessage(data)
     if (!parsed || this.stopped) return
-    // Lifecycle frames are handled above the attempts reset: both can arrive
-    // right after setup acceptance, and treating either as "the outage is
-    // over" would re-open the unbounded-loop gap the reset guards against.
-    if (parsed.resumptionHandle) {
-      this.resumptionHandles.set(target, parsed.resumptionHandle)
+    // Lifecycle events are handled above the attempts reset: `session.created`
+    // arrives right after the connection opens, and treating it as "the
+    // outage is over" would re-open the unbounded-loop gap the reset guards
+    // against.
+    if (parsed.sessionReady) return
+    if (parsed.error) {
+      // Most are recoverable and the session stays open; if it does not, its
+      // close takes the failure path. Not `onFailure`: a host banners those,
+      // and a repeated recoverable notice would read as a broken feed while
+      // captions are still publishing.
+      const info: SessionErrorInfo = { target, ...parsed.error }
+      if (this.options.onSessionError) this.options.onSessionError(info)
+      else console.warn('[live-translate] session error', info)
       return
     }
-    if (parsed.goAway) {
-      // The server is about to close this connection (routine at ~10-minute
-      // connection age). Reconnect on our own clock — the fresh session
-      // presents the stored handle and continues the context — rather than
-      // waiting out the close plus backoff with the feed degraded.
+    if (parsed.closed) {
+      // The server finished this session. Reconnect on our own clock rather
+      // than waiting out the close plus backoff with the feed degraded.
       this.rotateSession(target)
       return
     }
-    // THIS is the end of an outage — a server message, not a handshake. An
-    // endpoint that accepts the socket and closes on the setup frame never
-    // gets here, so its reconnects stay bounded at the attempt ceiling.
+    // THIS is the end of an outage: transcript text, not a handshake. An
+    // endpoint that accepts the connection and closes it at once never gets
+    // here, so its reconnects stay bounded at the attempt ceiling.
     this.reconnects.get(target)!.attempts = 0
     this.options.onMessage(target, parsed, receivedAt)
   }
 }
-
-/** `WebSocket.OPEN`, without requiring the global to exist at module load. */
-const OPEN = 1
 
 function asError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause))

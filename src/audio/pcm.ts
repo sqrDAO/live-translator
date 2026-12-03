@@ -10,7 +10,11 @@
  * the PCM16 conversion can be unit-tested in Node.
  */
 
-/** Gemini Live expects 16 kHz mono PCM16. */
+/**
+ * The engine's internal rate: 16 kHz mono PCM16, where the VAD and the gate
+ * were tuned. Gemini took it on the wire; OpenAI takes a WebRTC track, and
+ * `track-feed.ts` plays these chunks into it.
+ */
 export const TARGET_SAMPLE_RATE = 16_000
 
 /** 100 ms chunks, as in the reference implementation. */
@@ -373,7 +377,7 @@ export class ChunkAccumulator {
  *
  * The bound `releaseFrames × CHUNK_MS < TURN_SILENCE_MS` no longer buys turn
  * detection: gated chunks stream as synthesized zeros (`capture.ts`), so
- * Gemini's own VAD hears the silence and ends turns on its own clock. What
+ * the model hears the silence and ends turns on its own clock. What
  * the bound still guards is the derivation in `engine.ts` —
  * `SPEECH_RUN_GAP_MS = TURN_SILENCE_MS − releaseFrames × CHUNK_MS` must stay
  * positive, and the envelope test keeps it so. Do not raise

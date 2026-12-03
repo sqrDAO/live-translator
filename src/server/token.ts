@@ -1,42 +1,21 @@
 /**
- * Ephemeral token exchange. Node only: key in, token out, never the key.
+ * Client secret exchange. Node only: key in, secret out, never the key.
  *
  * This is the whole of the server surface. Who may mint, what lease they
- * hold, what is audited and what programme context primes the model are the
- * host's decisions; the host calls this once it has made them.
+ * hold and what is audited are the host's decisions; the host calls this once it has made them.
  */
 
 import { randomUUID } from 'node:crypto'
 
-import {
-  assertModelConfigured,
-  buildLiveSessionConfig,
-  buildTokenConstraints,
-  type LiveSessionConfigInput,
-} from '../gemini/config.js'
+import { assertModelConfigured, buildLiveSessionConfig, type LiveSessionConfigInput } from '../openai/config.js'
 import type { TokenGrant } from '../sink.js'
 
 /**
- * Gemini ephemeral token lifetime.
- *
- * The token's `expireTime` bounds the Live session's whole messaging window,
- * not just the connect: at 5 minutes, production sessions died on an exact
- * 5 m 02 s cycle (measured 2026-08-12), each restart losing the model's
- * conversational context. 15 minutes covers one ~10-minute connection window
- * plus a resumption reconnect. A host whose own authority is longer-lived
- * than this must still re-mint per reconnect (`uses: 1`); a host whose
- * authority is shorter should shorten this, never lengthen it past the
- * authority a leaked token would otherwise outlive
- * (caption-session-resumption).
+ * Client secrets for translation sessions have their own endpoint, separate
+ * from `/v1/realtime/client_secrets` (which mints `realtime` and
+ * `transcription` sessions only).
  */
-export const TOKEN_MINUTES = 15
-
-/**
- * v1beta, matching the Live WebSocket endpoint in `session/live-session.ts`.
- * Google removed `v1alpha/authTokens` (404) on 2026-08-09; `auth_tokens` is
- * the renamed surface (fix-caption-token-mint-endpoint).
- */
-export const AUTH_TOKENS_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/auth_tokens'
+export const CLIENT_SECRETS_ENDPOINT = 'https://api.openai.com/v1/realtime/translations/client_secrets'
 
 export type FetchLike = (input: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{
   ok: boolean
@@ -47,26 +26,47 @@ export type FetchLike = (input: string, init: { method: string; headers: Record<
 
 export interface MintEphemeralTokenInput {
   apiKey: string
-  /** The exact setup the token pins; see `buildLiveSessionConfig`. */
+  /** The exact session the secret pins; see `buildLiveSessionConfig`. */
   sessionConfig: Record<string, unknown>
-  /** ISO instant; defaults to `TOKEN_MINUTES` from now. */
-  expiresAt?: string
   /** Defaults to the real `fetch`; injected by the suite. */
   fetch?: FetchLike
 }
 
 export interface MintedToken {
   token: string
-  expiresAt: string
-}
-
-export function isoMinutesFromNow(minutes: number, now: number = Date.now()): string {
-  return new Date(now + minutes * 60_000).toISOString()
+  /** ISO instant, when the response states one. */
+  expiresAt?: string
 }
 
 /**
- * Exchanges the server-held API key for a single-use ephemeral token whose
- * constraints pin the full session config.
+ * The secret in a client-secret response.
+ *
+ * The generic endpoint answers `{ value, expires_at, session }`; the
+ * translation cookbook's browser code reads `client_secret` instead. Neither
+ * shape is in the translation reference, so both are read (ADR-001: probe it
+ * once per deployment and delete the branch that never fires).
+ */
+function readSecret(body: Record<string, unknown>): { token?: string; expiresAt?: string } {
+  const nested = body.client_secret as { value?: unknown; expires_at?: unknown } | string | undefined
+  const token =
+    (typeof body.value === 'string' && body.value) ||
+    (typeof nested === 'string' && nested) ||
+    (typeof nested === 'object' && typeof nested?.value === 'string' && nested.value) ||
+    undefined
+  const unix =
+    typeof body.expires_at === 'number' ? body.expires_at : typeof nested === 'object' ? nested?.expires_at : undefined
+  const expiresAt = typeof unix === 'number' && Number.isFinite(unix) ? new Date(unix * 1000).toISOString() : undefined
+  return { ...(token ? { token } : {}), ...(expiresAt ? { expiresAt } : {}) }
+}
+
+/**
+ * Exchanges the server-held API key for a short-lived client secret whose
+ * session config is pinned.
+ *
+ * No `expires_after` is sent: the field is documented for the generic
+ * endpoint, not the translation one, and a strict parser refusing it would
+ * stop every mint. The default lifetime (10 minutes on the generic endpoint)
+ * only bounds the connect, and the engine re-mints on every reconnect anyway.
  *
  * The response, the error and the returned object never carry the key. An
  * upstream error body may echo request details; it is truncated into the
@@ -74,65 +74,58 @@ export function isoMinutesFromNow(minutes: number, now: number = Date.now()): st
  */
 export async function mintEphemeralToken(input: MintEphemeralTokenInput): Promise<MintedToken> {
   if (!input.apiKey) throw new Error('mintEphemeralToken: apiKey is required')
-  const expiresAt = input.expiresAt ?? isoMinutesFromNow(TOKEN_MINUTES)
   const doFetch: FetchLike = input.fetch ?? (globalThis.fetch as unknown as FetchLike)
 
-  const response = await doFetch(AUTH_TOKENS_ENDPOINT, {
+  const response = await doFetch(CLIENT_SECRETS_ENDPOINT, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      'x-goog-api-key': input.apiKey,
+      authorization: `Bearer ${input.apiKey}`,
     },
-    body: JSON.stringify({
-      // Single use: every reconnect re-mints, and the token a dead socket was
-      // opened with cannot be presented again.
-      uses: 1,
-      expireTime: expiresAt,
-      ...buildTokenConstraints(input.sessionConfig),
-    }),
+    body: JSON.stringify({ session: input.sessionConfig }),
   })
 
   if (!response.ok) {
     const detail = await response.text().catch(() => '')
-    throw new Error(`ephemeral token request failed: ${response.status} ${detail.slice(0, 300)}`)
+    throw new Error(`client secret request failed: ${response.status} ${detail.slice(0, 300)}`)
   }
 
-  const body = (await response.json()) as { name?: string; token?: string }
-  const token = body.token ?? body.name
-  if (!token) throw new Error('ephemeral token response contained no token')
-  if (token === input.apiKey) throw new Error('ephemeral token response echoed the API key; refusing to return it')
-  return { token, expiresAt }
+  const body = (await response.json()) as Record<string, unknown>
+  const { token, expiresAt } = readSecret(body ?? {})
+  if (!token) throw new Error('client secret response contained no secret')
+  if (token === input.apiKey) throw new Error('client secret response echoed the API key; refusing to return it')
+  return { token, ...(expiresAt ? { expiresAt } : {}) }
 }
 
 export type MintSessionTokenInput = Omit<LiveSessionConfigInput, 'model'> & {
   apiKey: string
-  /** From host configuration, never hard-coded; bare or `models/`-prefixed. */
+  /** From host configuration, never hard-coded. */
   model: string | undefined
-  expiresAt?: string
   fetch?: FetchLike
 }
 
 /** A grant as the engine's `mintToken` port returns it, plus its expiry. */
 export interface SessionTokenGrant extends TokenGrant {
-  expiresAt: string
+  expiresAt?: string
   model: string
 }
 
 /**
- * Builds the pinned session config for one target and mints a token against
- * it — the two engine-owned steps of a host's mint endpoint.
+ * Builds the pinned session config for one target and mints a client secret
+ * against it: the two engine-owned steps of a host's mint endpoint.
  */
 export async function mintSessionToken(input: MintSessionTokenInput): Promise<SessionTokenGrant> {
-  const { apiKey, model, expiresAt, fetch, ...config } = input
+  const { apiKey, model, fetch, ...config } = input
   assertModelConfigured(model)
-  const sessionConfig = buildLiveSessionConfig({ ...config, model })
-  const minted = await mintEphemeralToken({
-    apiKey,
+  const trimmed = model.trim()
+  const sessionConfig = buildLiveSessionConfig({ ...config, model: trimmed })
+  const minted = await mintEphemeralToken({ apiKey, sessionConfig, ...(fetch ? { fetch } : {}) })
+  return {
+    token: minted.token,
     sessionConfig,
-    ...(expiresAt ? { expiresAt } : {}),
-    ...(fetch ? { fetch } : {}),
-  })
-  return { token: minted.token, expiresAt: minted.expiresAt, sessionConfig, model }
+    model: trimmed,
+    ...(minted.expiresAt ? { expiresAt: minted.expiresAt } : {}),
+  }
 }
 
 /**
@@ -140,7 +133,7 @@ export async function mintSessionToken(input: MintSessionTokenInput): Promise<Se
  *
  * Gated on BOTH an explicit development-environment flag AND a loopback
  * request hostname, and even then it never returns a key: it returns a stub
- * token so a UI can be developed without Gemini credentials. A stub opens
+ * token so a UI can be developed without OpenAI credentials. A stub opens
  * nothing — the socket will be refused — which is the point.
  */
 export function devStubTokenAllowed(input: {

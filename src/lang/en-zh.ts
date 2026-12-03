@@ -3,7 +3,7 @@
  * (`@sqrdao/live-translate/lang/en-zh`).
  */
 
-import { ZH, SIMPLIFIED_CLAUSE, isHanDominant, withoutHan } from './chinese.js'
+import { ZH, isHanDominant, withoutHan } from './chinese.js'
 import { EN, EN_FILLERS, EN_MORPHOLOGY, EN_STOPWORDS, tokenize } from './english.js'
 import { detectOutputLanguage } from './en-vi.js'
 import type { LangTag, LanguagePack } from './types.js'
@@ -40,6 +40,5 @@ export const enZh: LanguagePack = {
   names: { [EN]: 'English', [ZH]: 'Chinese' },
   detect: detectEnZh,
   detectOutput: detectOutputLanguage,
-  instructionClauses: [SIMPLIFIED_CLAUSE],
   fillerWords: { [EN]: EN_FILLERS },
 }

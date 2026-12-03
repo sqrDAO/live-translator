@@ -1,11 +1,9 @@
 /**
  * The reference host's token endpoint. Node only.
  *
- * Key in, token out — for a signed-in, approved caller only. "Who may mint"
- * is answered by `api/_auth.ts` (Firebase sign-in, admin-approved requests),
- * shared with the deployed functions so the two cannot disagree. "What
- * programme context primes the model" is the operator's, typed into the page
- * and bounded by `api/_context.ts` — likewise shared.
+ * Key in, client secret out, for a signed-in, approved caller only. "Who may
+ * mint" is answered by `api/_auth.ts` (Firebase sign-in, admin-approved
+ * requests), shared with the deployed functions so the two cannot disagree.
  */
 
 import 'dotenv/config'
@@ -22,11 +20,10 @@ import {
 import type { LangTag, LanguagePack } from '@sqrdao/live-translate/server'
 
 import { authorize, handleRequestsRequest, handleSessionRequest } from '../../api/_auth.js'
-import { readSessionContext } from '../../api/_context.js'
 
 const PORT = Number(process.env.PORT ?? 3001)
-const MODEL = process.env.GEMINI_LIVE_MODEL ?? 'gemini-3.5-live-translate-preview'
-const apiKey = process.env.GEMINI_API_KEY
+const MODEL = process.env.OPENAI_TRANSLATE_MODEL ?? 'gpt-realtime-translate'
+const apiKey = process.env.OPENAI_API_KEY
 // Opt IN, not out. Defaulting this to 'development' meant the stub path was
 // live unless someone remembered to set APP_ENV — the opposite of the gate the
 // comment below and .env.example both describe. The loopback check kept it
@@ -81,26 +78,6 @@ app.post('/api/token', async (req, res) => {
     return
   }
 
-  // Optional operator-declared direction (caption-direction-control). Absent
-  // means Auto: the session prompt keeps its per-utterance "translate, or
-  // repeat if already in the target" hedge. Present, the model gets one
-  // unconditional job, pinned into this token — which is why changing
-  // direction needs a fresh mint and so a fresh session.
-  const declared: unknown = req.body?.speakerLang
-  if (declared !== undefined && !inPair(declared)) {
-    res.status(400).json({ error: `speakerLang must be ${allowed}` })
-    return
-  }
-  const speakerLang = declared as LangTag | undefined
-
-  // Optional programme context: wrong shape is a 400; an over-long name is
-  // dropped, a title cut at a word (`api/_context.ts`).
-  const reading = readSessionContext(req.body?.context)
-  if (!reading.ok) {
-    res.status(400).json({ error: reading.error })
-    return
-  }
-
   try {
     if (!apiKey) {
       // The localhost-only stub: no key configured, so no real session — but
@@ -110,25 +87,23 @@ app.post('/api/token', async (req, res) => {
         res.json({ token: createDevStubToken(), sessionConfig: {}, stub: true })
         return
       }
-      res.status(500).json({ error: 'GEMINI_API_KEY is not configured' })
+      res.status(500).json({ error: 'OPENAI_API_KEY is not configured' })
       return
     }
 
-    // The two engine-owned steps: build the pinned config for this target and
-    // mint a single-use token against it, with the operator's context if any.
+    // The two engine-owned steps: build the pinned session for this target and
+    // mint a client secret against it.
     const grant = await mintSessionToken({
       apiKey,
       model: MODEL,
       languages,
       target,
-      ...(speakerLang ? { speakerLang } : {}),
-      ...(reading.context ? { context: reading.context } : {}),
     })
     res.json({ token: grant.token, sessionConfig: grant.sessionConfig })
   } catch (error) {
     // The upstream body may echo request details; it is logged, never returned.
     console.error('[token] mint failed:', error)
-    res.status(500).json({ error: 'failed to mint ephemeral token' })
+    res.status(500).json({ error: 'failed to mint client secret' })
   }
 })
 

@@ -1,7 +1,7 @@
-# No turnComplete from either direction — the real shape of the current
-# protocol. Idle retirement is the only turn boundary: each ~2 s gap must
+# No turn-complete event from either direction: the OpenAI translation
+# protocol has no turn lifecycle at all. Idle retirement is the only turn boundary: each ~2 s gap must
 # publish the finished utterance and open the next.
-{"atMs": 0, "target": "en", "frame": {"serverContent": {"inputTranscription": {"text": "Sentence zero"}, "modelTurn": {"parts": [{"text": "Sentence zero"}]}}}}
-{"atMs": 100, "target": "vi", "frame": {"serverContent": {"inputTranscription": {"text": "Sentence zero"}, "modelTurn": {"parts": [{"text": "Câu không"}]}}}}
-{"atMs": 5000, "target": "en", "frame": {"serverContent": {"inputTranscription": {"text": "Sentence one"}, "modelTurn": {"parts": [{"text": "Sentence one"}]}}}}
-{"atMs": 5100, "target": "vi", "frame": {"serverContent": {"inputTranscription": {"text": "Sentence one"}, "modelTurn": {"parts": [{"text": "Câu một"}]}}}}
+{"atMs": 0, "target": "en", "frame": [{"type": "session.input_transcript.delta", "delta": "Sentence zero"}, {"type": "session.output_transcript.delta", "delta": "Sentence zero"}]}
+{"atMs": 100, "target": "vi", "frame": [{"type": "session.input_transcript.delta", "delta": "Sentence zero"}, {"type": "session.output_transcript.delta", "delta": "Câu không"}]}
+{"atMs": 5000, "target": "en", "frame": [{"type": "session.input_transcript.delta", "delta": "Sentence one"}, {"type": "session.output_transcript.delta", "delta": "Sentence one"}]}
+{"atMs": 5100, "target": "vi", "frame": [{"type": "session.input_transcript.delta", "delta": "Sentence one"}, {"type": "session.output_transcript.delta", "delta": "Câu một"}]}

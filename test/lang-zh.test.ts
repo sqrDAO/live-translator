@@ -1,18 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildLiveSessionConfig } from '../src/gemini/config'
+import { buildLiveSessionConfig } from '../src/openai/config'
 import { detectOutputLanguage, enVi } from '../src/lang/en-vi'
 import { detectEnZh, enZh } from '../src/lang/en-zh'
 import { detectViZh, viZh } from '../src/lang/vi-zh'
 import { TargetTurnCoordinator } from '../src/transcript/coordinator'
 import { UtteranceMerger, countSentences, inferSourceLanguage, type IncomingFragment } from '../src/transcript/merge'
 
-const MODEL = 'gemini-3.5-live-translate-preview'
+const MODEL = 'gpt-realtime-translate'
 const now = 1_760_000_000_000
 
-function instruction(config: Record<string, unknown>): string {
-  return (config.systemInstruction as { parts: Array<{ text: string }> }).parts[0]!.text
-}
 
 describe('the EN/ZH detector', () => {
   it('reads Chinese by script, even around a kept product name', () => {
@@ -60,23 +57,12 @@ describe('the VI/ZH detector', () => {
   })
 })
 
-describe('the Chinese pinned instruction', () => {
-  it('names the pair and pins Simplified script', () => {
-    const text = instruction(buildLiveSessionConfig({ model: MODEL, languages: enZh, target: 'zh' }))
-    expect(text).toContain('bilingual English/Chinese event')
-    expect(text).toContain('Every word of your output must be in Chinese — never respond in English.')
-    expect(text).toContain('Write Chinese in Simplified characters only, never Traditional.')
-  })
-
-  it('keeps the diacritics order when Vietnamese is in the pair', () => {
-    const text = instruction(
-      buildLiveSessionConfig({ model: MODEL, languages: viZh, target: 'vi', speakerLang: 'zh' }),
-    )
-    expect(text).toContain('bilingual Vietnamese/Chinese event')
-    expect(text).toContain('The speaker is speaking Chinese. Translate everything they say into Vietnamese.')
-    expect(text).toContain(
-      'Preserve Vietnamese diacritics exactly. Write Chinese in Simplified characters only, never Traditional. Preserve proper nouns',
-    )
+describe('the Chinese sessions', () => {
+  it('ask for zh output on the zh target, in both Chinese pairs', () => {
+    for (const languages of [enZh, viZh]) {
+      const config = buildLiveSessionConfig({ model: MODEL, languages, target: 'zh' })
+      expect((config.audio as { output: unknown }).output).toEqual({ language: 'zh' })
+    }
   })
 })
 

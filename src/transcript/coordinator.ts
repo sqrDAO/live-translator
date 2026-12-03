@@ -1,7 +1,8 @@
 /**
  * Target-aware turn coordination.
  *
- * Gemini assigns no cross-session utterance ID. Each target therefore advances
+ * The model assigns no cross-session utterance ID (Gemini did not, and
+ * OpenAI's `elapsed_ms` is not unique). Each target therefore advances
  * its own ordered cursor when it completes a turn; matching cursor positions
  * are merged. A turn is retired before publication, so network latency cannot
  * keep later speech attached to an earlier turn.

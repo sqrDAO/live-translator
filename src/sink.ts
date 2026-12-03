@@ -8,7 +8,8 @@
  *   * `LanguageDetector`  — how text is classified (see `lang/types.ts`)
  *   * `MintToken`         — how a session is authorized
  *
- * plus one optional seam, `createSocket`, which the test suite depends on.
+ * plus two optional seams, `createChannel` and `audioFeed`, which the test
+ * suite depends on.
  *
  * The engine asserts nothing about storage, identity, retention or the surface
  * the text appears on. It decides *when* to write — throttling, coalescing and
@@ -21,14 +22,14 @@ import type { LangTag } from './lang/types.js'
 export type FeedStatus = 'idle' | 'connecting' | 'live' | 'degraded' | 'unavailable' | 'closed'
 
 /**
- * What one call to `mintToken` returns: a single-use Gemini ephemeral token
- * and the session config that token pins. Hosts extend it with whatever
+ * What one call to `mintToken` returns: a short-lived OpenAI client secret
+ * and the session config that secret pins. Hosts extend it with whatever
  * their own authority carries (a lease id, a projection id…); the engine
  * hands the very object back to `adoptRenewal` untouched.
  */
 export interface TokenGrant {
   token: string
-  /** The exact `bidiGenerateContentSetup` the token was minted against. */
+  /** The exact translation `session` the secret was minted against. */
   sessionConfig: Record<string, unknown>
 }
 
@@ -36,8 +37,8 @@ export interface TokenGrant {
  * Mints one token for one target language.
  *
  * The host's own endpoint. The engine never sees an API key. Every reconnect
- * calls this again, because Gemini ephemeral tokens are `uses: 1` and the
- * token a dead socket was opened with cannot be presented twice.
+ * calls this again: a client secret is short-lived, and the one a dead
+ * session was opened with may have expired.
  */
 export type MintToken<G extends TokenGrant = TokenGrant> = (target: LangTag) => Promise<G>
 
