@@ -157,9 +157,19 @@ session prompt; the OpenAI translation model takes no prompt, so the sessions
 go on detecting the spoken language themselves.
 
 A full, runnable host — an in-memory sink and a page that captures, translates
-and renders, with browser-local transcript history and **no cloud storage** — is in
-[`examples/memory-host`](./examples/memory-host). Its own test suite runs with
-no key; point a real `OPENAI_API_KEY` at its `server.ts` to see it translate.
+and renders, with browser-local transcript history and no cloud storage of
+transcripts — is in [`examples/memory-host`](./examples/memory-host). Its own
+test suite runs with no key. Its token server (`server.ts`) mints only for a
+signed-in, admin-approved user: Firebase Auth plus a `users/{uid}` approval
+record in Firestore (`api/_auth.ts`, `FIREBASE_*` in `.env.example`). Locally,
+`APP_ENV=development` with no `FIREBASE_PROJECT_ID` signs you in as
+`dev@localhost`; add a real `OPENAI_API_KEY` to see it translate. See its
+README for the sign-in flow.
+
+The same host is deployed on Vercel: `vercel.json` builds
+`examples/memory-host` as the site, and `api/` holds its serverless functions
+(`token.ts` mints, `session.ts` and `requests.ts` handle sign-in state and
+admin approval, sharing `api/_auth.ts` with `server.ts`).
 
 ## ADR-001 — measure, don't assume
 
