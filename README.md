@@ -11,7 +11,7 @@ it. It asserts **nothing** about storage, identity, or the surface the text
 appears on.
 
 This is a port of a working, event-proven implementation — two live conference
-days in two cities and roughly twenty defect-driven revisions, on Gemini Live.
+days in two cities and many defect-driven revisions, on Gemini Live.
 It moved to OpenAI on 2026-12-03 (see “The OpenAI switch” below); the
 protocol layer is new and not yet rehearsed, the layers above it are not. Almost every
 constant and every counter-intuitive branch exists because a real room broke
@@ -145,7 +145,7 @@ const grant = await mintSessionToken({
 
 By default the engine runs both sessions and infers the speaker's language per
 utterance. That is right for a two-way conversation and wrong for a talk, where
-one mislabelled utterance puts a caption on the wrong side of the pair. A host
+one mislabeled utterance puts a caption on the wrong side of the pair. A host
 that knows which way the room is speaking declares it:
 
 ```ts
@@ -169,7 +169,7 @@ README for the sign-in flow.
 The same host is deployed on Vercel: `vercel.json` builds
 `examples/memory-host` as the site, and `api/` holds its serverless functions
 (`token.ts` mints, `session.ts` and `requests.ts` handle sign-in state and
-admin approval, sharing `api/_auth.ts` with `server.ts`).
+admin approval, sharing `api/_auth.ts` with `server.ts`). See Deploy below.
 
 ## ADR-001 — measure, don't assume
 
@@ -202,7 +202,7 @@ gate, the reconnect ladder) carried over unchanged. What changed:
   track. The translated speech the model always returns is received and
   discarded.
 - **No prompt.** `gpt-realtime-translate` takes no instruction, glossary or
-  context. The programme context (session title, speakers, glossary) and the
+  context. The program context (session title, speakers, glossary) and the
   prompt-pinned direction are gone; the reference host's Session details panel
   went with them.
 - **No turn events.** As on Gemini in practice, idle retirement is the only
@@ -236,7 +236,7 @@ Not this code's to settle:
    `0.1.0`; in-repo/workspace first, split to its own repository when a second
    project actually needs it. Confirm before publishing anywhere.
 
-Settled: **ownership and licence** — MIT, copyright sqrDAO and contributors.
+Settled: **ownership and license** — MIT, copyright sqrDAO and contributors.
 See [`LICENSE`](LICENSE).
 
 ## Development
@@ -246,6 +246,33 @@ npm install
 npm run verify        # lint + typecheck + test + build
 npm test              # the whole suite: no network, no credentials, no emulator
 ```
+
+### Environment variables
+
+Copy `.env.example` to `.env`. The engine itself reads none of these; they are
+for the example host's token server (`examples/memory-host/server.ts`) and the
+Vercel functions in `api/`.
+
+| Variable | Required | What it's for |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | Yes, to translate | Mints ephemeral client secrets on the server; never sent to the browser |
+| `OPENAI_TRANSLATE_MODEL` | Yes, when deployed | Realtime translation model, verified per deployment (ADR-001). `api/token.ts` refuses to mint without it; the local `server.ts` falls back to `gpt-realtime-translate` |
+| `PORT` | No | Local token server port (default 3001); the example's Vite dev server proxies `/api` here |
+| `APP_ENV` | No | `development` allows the localhost-only stub token and the `dev@localhost` sign-in. Never set it in a deployed environment |
+| `FIREBASE_PROJECT_ID` | Yes, when deployed | Firebase project for sign-in and the `users/{uid}` approval records |
+| `FIREBASE_API_KEY` | Yes, when deployed | Firebase web app config (public, not a secret) |
+| `FIREBASE_AUTH_DOMAIN` | Yes, when deployed | Firebase web app config |
+| `FIREBASE_APP_ID` | Yes, when deployed | Firebase web app config |
+
+A deployment missing any `FIREBASE_*` value admits nobody (`api/_auth.ts`).
+
+## Deploy
+
+What the repo defines:
+
+- **Vercel:** `vercel.json` builds `examples/memory-host` (`npm --prefix examples/memory-host ci && npm --prefix examples/memory-host run build`), serves `examples/memory-host/dist`, and deploys `api/` as serverless functions. The Vercel project is connected through its git integration: pushes to `main` deploy to production and pull requests get preview deploys. Set the variables above in the Vercel project, without `APP_ENV`.
+- **Firestore rules:** `firestore.rules`, wired in `firebase.json`, deploy separately with `firebase deploy --only firestore:rules` (default project in `.firebaserc`).
+- **CI:** `.github/workflows/ci.yml` runs `npm run verify` and the memory host's typecheck. It does not deploy.
 
 
 ### Progressive captions and latency diagnostics
