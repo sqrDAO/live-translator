@@ -46,14 +46,17 @@
        Only `in` shows the stage; the server refuses to mint either way, so
        this is presentation, not the gate itself. -->
   <body data-auth="pending">
+    <!-- Shown only with the stage: while signed out #feed is not rendered. -->
     <a class="skip" href="#feed">Skip to transcript</a>
-    <section class="gate" id="gate" aria-labelledby="gate-title">
+    <!-- Gate and stage each hold a <main>; main.ts keeps exactly one of them
+         unhidden, so the page always has one main landmark. -->
+    <main class="gate" id="gate" aria-labelledby="gate-title" hidden>
       <img class="logo logo-dark" src="/brand/sqrdao-hor-white.svg" alt="sqrDAO" width="3930" height="670" />
       <img class="logo logo-light" src="/brand/sqrdao-hor-black.svg" alt="sqrDAO" width="858" height="146" />
-      <h1 class="wordmark" id="gate-title">Phiên&nbsp;dịch <em>live</em></h1>
+      <h1 class="wordmark" id="gate-title"><span lang="vi">Phiên&nbsp;dịch</span> <em>live</em></h1>
       <!-- Text and buttons follow the state main.ts sets: signed out, waiting
            for an admin to approve the request, or declined. -->
-      <p class="gate-vi" id="gate-vi">Đăng nhập để sử dụng</p>
+      <p class="gate-vi" id="gate-vi" lang="vi">Đăng nhập để sử dụng</p>
       <p class="gate-en eyebrow" id="gate-en">approved accounts only</p>
       <div class="gate-actions">
         <button type="button" class="history-button gate-primary" id="gate-signin">Sign in with Google</button>
@@ -64,27 +67,42 @@
       <!-- Email, for people without a Google account. `data-mode` is
            `signin`, `signup` or `link`; it decides which fields show and what
            the one submit button does, and the button's label says so. -->
+      <!-- `novalidate` keeps the browser's own bubbles (one language, the
+           browser's) off the page: main.ts runs the same constraints
+           (`required`, `type=email`, `minlength`) through the validity API and
+           shows its own bilingual message, tied to the field at fault. -->
       <form class="gate-form" id="gate-form" data-mode="signin" novalidate>
-        <p class="gate-or eyebrow">hoặc · or</p>
-        <div class="gate-tabs" role="tablist" aria-label="Email sign-in method">
-          <button type="button" role="tab" id="gate-tab-password" aria-selected="true">Mật khẩu · Password</button>
-          <button type="button" role="tab" id="gate-tab-link" aria-selected="false">Liên kết · Email link</button>
-        </div>
+        <p class="gate-or eyebrow"><span lang="vi">hoặc</span> · or</p>
+        <!-- Password or link: one exclusive choice, so a radio group. It is
+             one Tab stop and arrow keys move the selection, for free. -->
+        <fieldset class="gate-method">
+          <legend class="visually-hidden">Email sign-in method</legend>
+          <label><input type="radio" name="method" value="password" checked /><span lang="vi">Mật khẩu</span> · Password</label>
+          <label><input type="radio" name="method" value="link" /><span lang="vi">Liên kết</span> · Email link</label>
+        </fieldset>
         <label for="gate-email">Email</label>
-        <input id="gate-email" name="email" type="email" autocomplete="email" required />
+        <input id="gate-email" name="email" type="email" autocomplete="email" required aria-invalid="false" />
         <div class="gate-password-field">
-          <label for="gate-password">Mật khẩu · Password</label>
-          <input id="gate-password" name="password" type="password" autocomplete="current-password" minlength="8" required />
+          <label for="gate-password"><span lang="vi">Mật khẩu</span> · Password</label>
+          <!-- `minlength` is set by main.ts for account creation only. -->
+          <input id="gate-password" name="password" type="password" autocomplete="current-password" required aria-invalid="false" />
         </div>
         <p class="gate-hint" id="gate-hint"></p>
+        <!-- The field at fault lists this in aria-describedby while it shows;
+             not a live region: focus moves to the field, which reads it. -->
+        <p class="gate-error" id="gate-field-error"></p>
         <button type="submit" class="history-button gate-primary" id="gate-submit">Sign in</button>
         <div class="gate-links">
-          <button type="button" class="link-button" id="gate-toggle">Chưa có tài khoản? · Create an account</button>
-          <button type="button" class="link-button" id="gate-forgot">Quên mật khẩu? · Forgot password?</button>
+          <button type="button" class="link-button" id="gate-toggle"><span lang="vi">Chưa có tài khoản?</span> · Create an account</button>
+          <button type="button" class="link-button" id="gate-forgot"><span lang="vi">Quên mật khẩu?</span> · Forgot password?</button>
         </div>
       </form>
-      <p class="gate-error" id="gate-error" role="alert" hidden></p>
-    </section>
+      <!-- Always rendered (empty hides them), so a change is announced:
+           a live region that appears with its text is not, reliably.
+           Failures interrupt; confirmations ("link sent") wait their turn. -->
+      <p class="gate-error" id="gate-error" role="alert"></p>
+      <p class="gate-error gate-status" id="gate-status" role="status"></p>
+    </main>
     <div class="stage">
       <header class="top">
         <div class="brand">
@@ -108,7 +126,7 @@
             width="858"
             height="146"
           />
-          <h1 class="wordmark">Phiên&nbsp;dịch <em>live</em></h1>
+          <h1 class="wordmark"><span lang="vi">Phiên&nbsp;dịch</span> <em>live</em></h1>
         </div>
         <div class="meta">
           <button type="button" class="history-button" id="history-open">History</button>
@@ -137,24 +155,30 @@
                so switching restarts the feed. -->
           <select class="pair" id="pair" aria-label="Language pair">
             <option value="en-vi">VI ⇄ EN</option>
-            <option value="en-zh">中文 ⇄ EN</option>
-            <option value="vi-zh">VI ⇄ 中文</option>
+            <!-- An option holds text only, so the whole label takes zh-Hans:
+                 the Chinese renders in Simplified forms and is read in Chinese. -->
+            <option value="en-zh" lang="zh-Hans">中文 ⇄ EN</option>
+            <option value="vi-zh" lang="zh-Hans">VI ⇄ 中文</option>
           </select>
           <!-- The status text changes as the feed moves through connecting,
                live, degraded and unavailable. Announce it: the dot beside it
                is colour, and colour is never the only signal. -->
           <div class="status" id="status" data-state="idle" role="status" aria-live="polite">
-            <span class="dot"></span><span id="status-text">sẵn sàng</span>
+            <span class="dot"></span><span id="status-text" lang="vi">sẵn sàng</span>
           </div>
         </div>
       </header>
 
-      <main class="feed" id="feed" tabindex="-1">
+      <main class="feed" id="feed" tabindex="-1" hidden>
         <div class="empty" id="empty">
-          <p class="empty-vi">Nhấn nút mic để bắt đầu</p>
+          <p class="empty-vi" lang="vi">Nhấn nút mic để bắt đầu</p>
           <p class="empty-en eyebrow">tap the microphone to start</p>
         </div>
       </main>
+      <!-- What a screen reader hears of the feed: each finished translation,
+           once, in its own language. Partials rewrite the cards every 100 ms
+           and would talk over the speaker, so the cards are not live. -->
+      <div class="visually-hidden" id="announcer" role="log" aria-label="Translations"></div>
 
       <footer class="deck">
         <p class="hint">
@@ -183,10 +207,11 @@
           <!-- Direction. Auto runs both sessions and infers the speaker's
                language per utterance; a declared direction is pinned into
                every minted token, so switching restarts the feed. -->
-          <div class="direction" id="direction" role="group" aria-label="Translation direction">
-            <button type="button" data-dir="auto" aria-pressed="true">AUTO</button>
-            <!-- One button per speaker language, built from the pair. -->
-          </div>
+          <fieldset class="direction" id="direction">
+            <legend class="visually-hidden">Translation direction</legend>
+            <label><input type="radio" name="direction" value="auto" checked />AUTO</label>
+            <!-- One option per speaker language, built from the pair. -->
+          </fieldset>
         </div>
       </footer>
     </div>

@@ -16,6 +16,7 @@ import { enVi } from '@sqrdao/live-translate/lang/en-vi'
 import { enZh } from '@sqrdao/live-translate/lang/en-zh'
 import { viZh } from '@sqrdao/live-translate/lang/vi-zh'
 
+import { CaptionAnnouncements, htmlLang, splitBilingual } from './a11y'
 import {
   arrivedWithSignInLink,
   authErrorMessage,
@@ -103,6 +104,7 @@ const $ = <T extends HTMLElement>(sel: string): T => {
 }
 const feed = $('#feed')
 const empty = $('#empty')
+const announcer = $('#announcer')
 const statusEl = $('#status')
 const statusText = $('#status-text')
 const micBtn = $<HTMLButtonElement>('#mic')
@@ -120,13 +122,62 @@ const STATUS_LABEL: Record<string, string> = {
   closed: 'đã dừng',
 }
 
+/**
+ * Sets text that may be bilingual ("Vietnamese · English"), marking the
+ * Vietnamese run `lang="vi"` so it is not read with the page's English voice.
+ */
+function setText(el: HTMLElement, text: string): void {
+  const parts = splitBilingual(text)
+  if (!parts) {
+    el.textContent = text
+    return
+  }
+  const vi = document.createElement('span')
+  vi.lang = 'vi'
+  vi.textContent = parts.vi
+  el.replaceChildren(vi, parts.rest)
+}
+
+/** A run of text in one language, for labels that name languages in themselves. */
+function langRun(tag: string, text: string): HTMLSpanElement {
+  const span = document.createElement('span')
+  span.lang = htmlLang(tag)
+  span.textContent = text
+  return span
+}
+
 function renderStatus(status: string): void {
   statusEl.dataset.state = status === 'live' ? 'open' : status === 'closed' ? 'idle' : status
   statusText.textContent = STATUS_LABEL[status] ?? status
 }
 
+const announcements = new CaptionAnnouncements()
+/** The announcer keeps this many past translations for a reader to review. */
+const ANNOUNCED_KEPT = 20
+
+/** Hands a finished translation to the `role="log"` region, once. */
+function announce(u: StoredUtterance, target: string): void {
+  const text = announcements.take(u)
+  if (!text) return
+  const line = document.createElement('p')
+  line.id = `said-${u.utteranceId}`
+  line.lang = htmlLang(target)
+  line.textContent = text
+  announcer.append(line)
+  while (announcer.childElementCount > ANNOUNCED_KEPT) announcer.firstElementChild!.remove()
+}
+
+/**
+ * Within this many pixels of the top, the reader is following the newest
+ * caption, and the feed keeps them there. Further down they are reading an
+ * older one, and a new partial must not pull them away from it.
+ */
+const FOLLOWING_PX = 48
+
 function renderUtterance(u: StoredUtterance): void {
   empty.classList.add('hidden')
+  // Read before the DOM changes: prepending a card moves the scroll offset.
+  const following = feed.scrollTop <= FOLLOWING_PX
   let el = document.getElementById(`utt-${u.utteranceId}`)
   if (!el) {
     el = document.createElement('article')
@@ -138,14 +189,27 @@ function renderUtterance(u: StoredUtterance): void {
   el.dataset.lang = u.sourceLang
   el.classList.toggle('final', u.final)
   const target = PACKS[pairId]!.pair.find((lang) => lang !== u.sourceLang) ?? ''
-  el.querySelector('.tag')!.textContent = `${SHORT[u.sourceLang] ?? u.sourceLang} → ${ENDONYM[target] ?? target}`
-  el.querySelector('.original')!.textContent = u.original
-  el.querySelector('.translated')!.textContent = u.translated || (u.final ? 'Chưa có bản dịch' : 'Đang dịch…')
-  feed.scrollTo({ top: 0, behavior: 'smooth' })
+  el.querySelector('.tag')!.replaceChildren(
+    langRun(u.sourceLang, SHORT[u.sourceLang] ?? u.sourceLang),
+    ' → ',
+    langRun(target, ENDONYM[target] ?? target),
+  )
+  const original = el.querySelector<HTMLElement>('.original')!
+  original.lang = htmlLang(u.sourceLang)
+  original.textContent = u.original
+  const translated = el.querySelector<HTMLElement>('.translated')!
+  // The placeholder is the page's Vietnamese, not the target language.
+  translated.lang = u.translated ? htmlLang(target) : 'vi'
+  translated.textContent = u.translated || (u.final ? 'Chưa có bản dịch' : 'Đang dịch…')
+  announce(u, target)
+  // No `behavior`: CSS makes it smooth only for readers who allow motion.
+  if (following) feed.scrollTo({ top: 0 })
 }
 
 function removeUtterance(utteranceId: string): void {
   document.getElementById(`utt-${utteranceId}`)?.remove()
+  document.getElementById(`said-${utteranceId}`)?.remove()
+  announcements.retract(utteranceId)
 }
 
 /**
@@ -484,6 +548,8 @@ function start(): void {
   // the feed, not a sibling.
   feed.replaceChildren(empty)
   empty.classList.remove('hidden')
+  announcer.replaceChildren()
+  announcements.reset()
 
   // Two sessions either way. In Auto the engine decides the source per
   // utterance; with a declared direction it is told, and so is the model.
@@ -558,30 +624,34 @@ micBtn.addEventListener('click', () => {
   else start()
 })
 
-/** Rebuilds the declared-direction buttons for the current pair; Auto stays. */
+/**
+ * Rebuilds the declared-direction options for the current pair; Auto stays.
+ * A radio group, so it is one Tab stop and arrow keys move the choice.
+ */
 function buildDirectionButtons(): void {
-  for (const button of directionEl.querySelectorAll('button[data-dir]:not([data-dir="auto"])')) button.remove()
+  for (const input of directionEl.querySelectorAll('input[name="direction"]:not([value="auto"])')) input.closest('label')?.remove()
   const [first, second] = PACKS[pairId]!.pair
   for (const [from, to] of [[first, second], [second, first]] as const) {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.dataset.dir = from
-    button.textContent = `${SHORT[from] ?? from}→${SHORT[to] ?? to}`
-    directionEl.append(button)
+    const input = document.createElement('input')
+    input.type = 'radio'
+    input.name = 'direction'
+    input.value = from
+    const label = document.createElement('label')
+    label.append(input, langRun(from, SHORT[from] ?? from), '→', langRun(to, SHORT[to] ?? to))
+    directionEl.append(label)
   }
 }
 
 function renderDirection(): void {
-  for (const button of directionEl.querySelectorAll<HTMLButtonElement>('button[data-dir]')) {
-    const selected = (button.dataset.dir === 'auto' ? null : button.dataset.dir) === speakerLang
-    button.setAttribute('aria-pressed', String(selected))
+  for (const input of directionEl.querySelectorAll<HTMLInputElement>('input[name="direction"]')) {
+    input.checked = (input.value === 'auto' ? null : input.value) === speakerLang
   }
 }
 
-directionEl.addEventListener('click', (event) => {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-dir]')
-  if (!button) return
-  const chosen = button.dataset.dir === 'auto' ? null : (button.dataset.dir as LangTag)
+directionEl.addEventListener('change', (event) => {
+  const input = event.target as HTMLInputElement
+  if (input.name !== 'direction' || !input.checked) return
+  const chosen = input.value === 'auto' ? null : (input.value as LangTag)
   if (chosen === speakerLang) return
   speakerLang = chosen
   renderDirection()
@@ -625,9 +695,12 @@ renderDirection()
 // The server is the gate (`/api/token` mints for approved callers only); this
 // decides which screen to show. First sign-in files an access request, which
 // an admin approves in the Firebase console.
+const gateEl = $('#gate')
 const gateVi = $('#gate-vi')
 const gateEn = $('#gate-en')
 const gateError = $('#gate-error')
+const gateStatus = $('#gate-status')
+const fieldError = $('#gate-field-error')
 const signInBtn = $<HTMLButtonElement>('#gate-signin')
 const recheckBtn = $<HTMLButtonElement>('#gate-recheck')
 const switchBtn = $<HTMLButtonElement>('#gate-switch')
@@ -638,17 +711,70 @@ const passwordInput = $<HTMLInputElement>('#gate-password')
 const submitBtn = $<HTMLButtonElement>('#gate-submit')
 const toggleBtn = $<HTMLButtonElement>('#gate-toggle')
 const gateHint = $('#gate-hint')
-const passwordTab = $<HTMLButtonElement>('#gate-tab-password')
-const linkTab = $<HTMLButtonElement>('#gate-tab-link')
+const passwordMethod = $<HTMLInputElement>('input[name="method"][value="password"]')
+const linkMethod = $<HTMLInputElement>('input[name="method"][value="link"]')
 /** Set on the return trip from an emailed link whose address must be re-entered. */
 let finishingLink = false
 const accountEl = $('#account')
 const accountEmail = $('#account-email')
 const signOutBtn = $<HTMLButtonElement>('#signout')
 
+/**
+ * The gate's messages. A failure goes to the `role="alert"` region, a
+ * confirmation ("link sent") to the `role="status"` one; showing either
+ * clears the other, and both clear any field's error.
+ */
 function showGateError(message: string | null): void {
-  gateError.textContent = message ?? ''
-  gateError.hidden = !message
+  clearFieldError()
+  setText(gateStatus, '')
+  setText(gateError, message ?? '')
+}
+
+function showGateStatus(message: string): void {
+  clearFieldError()
+  setText(gateError, '')
+  setText(gateStatus, message)
+}
+
+/** Lists `ids` in the field's aria-describedby, in order, skipping blanks. */
+function describe(field: HTMLElement, ...ids: (string | false)[]): void {
+  const list = ids.filter(Boolean).join(' ')
+  if (list) field.setAttribute('aria-describedby', list)
+  else field.removeAttribute('aria-describedby')
+}
+
+/** Ids of the hint, by field, for the current mode (see `setFormMode`). */
+let hintFor: { email: boolean; password: boolean } = { email: false, password: false }
+
+function describeFields(errorOn: HTMLInputElement | null): void {
+  describe(emailInput, hintFor.email && 'gate-hint', errorOn === emailInput && 'gate-field-error')
+  describe(passwordInput, hintFor.password && 'gate-hint', errorOn === passwordInput && 'gate-field-error')
+}
+
+/**
+ * Ties a check's message to the field that failed it and moves focus there,
+ * so the field is announced as invalid together with the message.
+ */
+function showFieldError(field: HTMLInputElement, message: string): void {
+  setText(gateError, '')
+  setText(gateStatus, '')
+  for (const input of [emailInput, passwordInput]) input.setAttribute('aria-invalid', String(input === field))
+  setText(fieldError, message)
+  describeFields(field)
+  field.focus()
+}
+
+function clearFieldError(): void {
+  for (const input of [emailInput, passwordInput]) input.setAttribute('aria-invalid', 'false')
+  setText(fieldError, '')
+  describeFields(null)
+}
+
+// Typing into the field at fault takes its error away.
+for (const input of [emailInput, passwordInput]) {
+  input.addEventListener('input', () => {
+    if (input.getAttribute('aria-invalid') === 'true') clearFieldError()
+  })
 }
 
 function showAuthError(error: unknown): void {
@@ -669,6 +795,9 @@ function showAuth(state: AuthState): void {
   if (!finishingLink) showGateError(null)
   if (state.kind === 'signed-in' && state.access === 'approved') {
     document.body.dataset.auth = 'in'
+    // One main landmark at a time: the feed now, the gate otherwise.
+    gateEl.hidden = true
+    feed.hidden = false
     accountEmail.textContent = state.dev ? `${state.email} · development, no sign-in` : state.email
     // The development user has no session to end.
     signOutBtn.hidden = Boolean(state.dev)
@@ -689,6 +818,8 @@ function showAuth(state: AuthState): void {
           ? 'unverified'
           : 'waiting'
   document.body.dataset.auth = gate
+  feed.hidden = true
+  gateEl.hidden = false
   gateVi.textContent = GATE_TEXT[gate][0]
   gateEn.textContent = state.kind === 'signed-in' ? `${state.email} · ${GATE_TEXT[gate][1]}` : GATE_TEXT[gate][1]
   signInBtn.hidden = gate !== 'out'
@@ -711,21 +842,29 @@ type FormMode = 'signin' | 'signup' | 'link'
  */
 function setFormMode(mode: FormMode): void {
   gateForm.dataset.mode = mode
-  passwordTab.setAttribute('aria-selected', String(mode !== 'link'))
-  linkTab.setAttribute('aria-selected', String(mode === 'link'))
+  passwordMethod.checked = mode !== 'link'
+  linkMethod.checked = mode === 'link'
   // Lets password managers offer to save a new password, or fill a saved one.
   passwordInput.autocomplete = mode === 'signup' ? 'new-password' : 'current-password'
-  submitBtn.textContent = {
+  // The constraints the submit handler checks. A hidden field is disabled
+  // so it is not checked at all; an existing password is never too short.
+  passwordInput.disabled = mode === 'link'
+  if (mode === 'signup') passwordInput.minLength = 8
+  else passwordInput.removeAttribute('minlength')
+  setText(submitBtn, {
     signin: 'Đăng nhập · Sign in',
     signup: 'Tạo tài khoản · Create account',
     link: finishingLink ? 'Hoàn tất · Finish sign-in' : 'Gửi liên kết · Email me a sign-in link',
-  }[mode]
-  toggleBtn.textContent = mode === 'signup' ? 'Đã có tài khoản? · Sign in instead' : 'Chưa có tài khoản? · Create an account'
+  }[mode])
+  setText(toggleBtn, mode === 'signup' ? 'Đã có tài khoản? · Sign in instead' : 'Chưa có tài khoản? · Create an account')
   gateHint.textContent = {
     signin: '',
     signup: 'At least 8 characters. We will email you a link to confirm the address.',
     link: 'No password: we email you a one-time link that signs you in.',
   }[mode]
+  // The hint describes the field it is about: the password rules, or what
+  // the address will be used for.
+  hintFor = { email: mode === 'link', password: mode === 'signup' }
   showGateError(null)
 }
 
@@ -734,8 +873,8 @@ function formMode(): FormMode {
   return mode === 'signup' || mode === 'link' ? mode : 'signin'
 }
 
-passwordTab.addEventListener('click', () => setFormMode('signin'))
-linkTab.addEventListener('click', () => setFormMode('link'))
+passwordMethod.addEventListener('change', () => setFormMode('signin'))
+linkMethod.addEventListener('change', () => setFormMode('link'))
 toggleBtn.addEventListener('click', () => setFormMode(formMode() === 'signup' ? 'signin' : 'signup'))
 
 /** Disables the form while `work` runs; logs and shows any failure. */
@@ -757,11 +896,17 @@ function busy(work: Promise<unknown>): void {
 gateForm.addEventListener('submit', (event) => {
   event.preventDefault()
   const mode = formMode()
-  const email = emailInput.value.trim()
+  emailInput.value = emailInput.value.trim()
+  const email = emailInput.value
   const password = passwordInput.value
-  if (!email) {
-    showGateError('Nhập email · Enter your email address.')
-    emailInput.focus()
+  // The markup's constraints decide (`required`, `type=email`, `minlength`
+  // for a new password); the messages are the page's own, in both languages.
+  if (emailInput.validity.valueMissing) {
+    showFieldError(emailInput, 'Nhập email · Enter your email address.')
+    return
+  }
+  if (!emailInput.validity.valid) {
+    showFieldError(emailInput, 'Email không hợp lệ · That is not a valid email address.')
     return
   }
   if (mode === 'link') {
@@ -773,19 +918,19 @@ gateForm.addEventListener('submit', (event) => {
             setFormMode('link')
           })
         : sendSignInLink(email).then(() =>
-            showGateError(`Đã gửi liên kết đến ${email} · A sign-in link is on its way to ${email}. Open it in this browser.`),
+            showGateStatus(`Đã gửi liên kết đến ${email} · A sign-in link is on its way to ${email}. Open it in this browser.`),
           ),
     )
     return
   }
-  if (!password) {
-    showGateError('Nhập mật khẩu · Enter your password.')
-    passwordInput.focus()
+  if (passwordInput.validity.valueMissing) {
+    showFieldError(passwordInput, 'Nhập mật khẩu · Enter your password.')
     return
   }
-  if (mode === 'signup' && password.length < 8) {
-    showGateError('Mật khẩu quá yếu · Password too weak — use at least 8 characters.')
-    passwordInput.focus()
+  // `minlength` alone only flags a value the person typed, not one a
+  // password manager filled, so the length is checked here too.
+  if (mode === 'signup' && (passwordInput.validity.tooShort || password.length < 8)) {
+    showFieldError(passwordInput, 'Mật khẩu quá yếu · Password too weak — use at least 8 characters.')
     return
   }
   showGateError(null)
@@ -805,28 +950,27 @@ function resumeSignInLink(): void {
   }
   finishingLink = true
   setFormMode('link')
-  showGateError('Nhập lại email để hoàn tất · Enter the email the link was sent to, then press Finish sign-in.')
+  showGateStatus('Nhập lại email để hoàn tất · Enter the email the link was sent to, then press Finish sign-in.')
 }
 
 $('#gate-forgot').addEventListener('click', () => {
   const email = emailInput.value.trim()
   if (!email) {
-    showGateError('Nhập email trước · Enter your email first, then press this again.')
-    emailInput.focus()
+    showFieldError(emailInput, 'Nhập email trước · Enter your email first, then press this again.')
     return
   }
   busy(
     resetPassword(email)
       // Worded the same whether or not the account exists: with enumeration
       // protection on, Firebase does not say, and neither should this.
-      .then(() => showGateError(`Nếu ${email} có tài khoản, liên kết đặt lại đã được gửi · If ${email} has an account, a reset link is on its way.`)),
+      .then(() => showGateStatus(`Nếu ${email} có tài khoản, liên kết đặt lại đã được gửi · If ${email} has an account, a reset link is on its way.`)),
   )
 })
 
 resendBtn.addEventListener('click', () => {
   resendBtn.disabled = true
   resendVerification()
-    .then(() => showGateError('Đã gửi lại · Sent — check your inbox and spam folder.'))
+    .then(() => showGateStatus('Đã gửi lại · Sent — check your inbox and spam folder.'))
     .catch(showAuthError)
     .finally(() => (resendBtn.disabled = false))
 })
@@ -894,7 +1038,7 @@ function renderRequests(): void {
         '<button type="button" class="history-button" data-decide="denied">Deny</button></div>'
       li.querySelector('strong')!.textContent = r.name ? `${r.name} · ${r.email ?? r.uid}` : (r.email ?? r.uid)
       const decided = r.decidedBy ? ` · ${r.decidedBy}, ${when(r.decidedAt)}` : ''
-      li.querySelector('.request-meta')!.textContent = `${STATUS_TEXT[r.status]} · asked ${when(r.requestedAt)}${decided}`
+      setText(li.querySelector<HTMLElement>('.request-meta')!, `${STATUS_TEXT[r.status]} · asked ${when(r.requestedAt)}${decided}`)
       // A decided row keeps only the action that would reverse it.
       for (const button of li.querySelectorAll<HTMLButtonElement>('button[data-decide]')) {
         button.hidden = button.dataset.decide === r.status

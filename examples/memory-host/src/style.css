@@ -86,6 +86,48 @@ select {
   transform: none;
 }
 
+/* Its target, the feed, is rendered only on the stage. */
+body:not([data-auth='in']) .skip {
+  display: none;
+}
+
+/* Out of sight, still read: the legends of the segmented controls and the
+   caption announcer. */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Segmented controls (sign-in method, direction) are native radio groups:
+   one Tab stop, arrow keys, the checked state announced. The radio itself is
+   drawn by its label, so it is clipped rather than hidden, and the focus ring
+   moves to the label. */
+.gate-method input[type='radio'],
+.direction input[type='radio'] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+}
+
+.gate-method label:has(:focus-visible),
+.direction label:has(:focus-visible) {
+  outline: var(--component-focus-outline);
+  outline-offset: 2px;
+}
+
 /* The feed is the only thing on the page that scrolls: a thin square thumb
    in the line colour, no track. */
 .feed {
@@ -307,10 +349,18 @@ select {
 .feed {
   flex: 1;
   overflow-y: auto;
+  /* main.ts scrolls to the newest caption without asking for smoothness: a
+     script-requested smooth scroll ignores the reduced-motion block below. */
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: var(--spacing-lg) 2px var(--spacing-md);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .feed {
+    scroll-behavior: smooth;
+  }
 }
 
 .empty {
@@ -556,8 +606,14 @@ body[data-auth='out'] .gate-form {
   border-color: var(--color-text-secondary);
 }
 
+/* The field at fault: after the person has left it, or after a submit. */
+.gate-form input:is(:user-invalid, [aria-invalid='true']) {
+  border-color: var(--warn);
+}
+
 /* Password or link: a two-way switch over the form, the chosen side filled. */
-.gate-tabs {
+.gate-method {
+  min-inline-size: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 2px;
@@ -567,8 +623,13 @@ body[data-auth='out'] .gate-form {
   border-radius: var(--component-button-radius);
 }
 
-.gate-tabs button {
-  appearance: none;
+.gate-method label {
+  position: relative;
+  /* Block, not grid or flex: the label's text runs stay one line box, and
+     the space before "·" survives. */
+  display: block;
+  align-content: center;
+  text-align: center;
   min-height: 36px;
   padding: var(--spacing-xs) var(--spacing-sm);
   background: none;
@@ -576,15 +637,17 @@ body[data-auth='out'] .gate-form {
   border-radius: 2px;
   color: var(--color-text-secondary);
   font-size: 0.8125rem;
+  /* The shared `.gate-form label` rule is for field labels. */
+  margin-top: 0;
   cursor: pointer;
   transition: var(--component-button-transition);
 }
 
-.gate-tabs button:hover {
+.gate-method label:hover {
   color: var(--color-text-strong);
 }
 
-.gate-tabs button[aria-selected='true'] {
+.gate-method label:has(:checked) {
   background: var(--component-button-background);
   color: var(--component-button-color);
 }
@@ -625,6 +688,15 @@ body[data-auth='out'] .gate-form {
 .gate-form[data-mode='link'] .gate-links,
 .gate-form[data-mode='signup'] #gate-forgot {
   display: none;
+}
+
+/* Empty, not hidden: the live ones must stay rendered to be announced. */
+.gate-error:empty {
+  display: none;
+}
+
+.gate-status {
+  border-left-color: var(--color-line);
 }
 
 .gate-error {
@@ -686,6 +758,8 @@ body[data-auth='out'] .gate-form {
    outline control; the selected side takes the solid control fill. */
 .direction {
   justify-self: end;
+  margin: 0;
+  min-inline-size: 0;
   display: flex;
   gap: 2px;
   padding: 2px;
@@ -693,8 +767,10 @@ body[data-auth='out'] .gate-form {
   border-radius: var(--component-button-radius);
 }
 
-.direction button {
-  appearance: none;
+.direction label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
   min-height: 32px;
   border: none;
   background: none;
@@ -707,11 +783,11 @@ body[data-auth='out'] .gate-form {
   transition: var(--component-button-transition);
 }
 
-.direction button:hover {
+.direction label:hover {
   color: var(--color-text-strong);
 }
 
-.direction button[aria-pressed='true'] {
+.direction label:has(:checked) {
   background: var(--component-button-background);
   color: var(--component-button-color);
 }
@@ -765,7 +841,7 @@ body[data-auth='out'] .gate-form {
     height: 64px;
   }
 
-  .direction button {
+  .direction label {
     padding: 0 5px;
     font-size: 0.6875rem;
     letter-spacing: 0;
