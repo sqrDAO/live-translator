@@ -1,53 +1,36 @@
 /*
- * sqrDAO design system — dark-first, minimal chrome, one gold accent.
+ * sqrDAO design system v2: monochrome, Inter, square, flat. Matches sqrdao.com.
  * Reference: sqrDES/DESIGN.md and sqrDES/BRAND-KIT.md.
  *
  * Every colour, radius, space and type value below comes from
  * `tokens/sqrdao.css`, which is generated from the guidelines. Nothing here
- * transcribes a hex out of the docs — when the brand moves, refresh the token
- * file and this stylesheet follows.
+ * transcribes a hex out of the docs: when the brand moves, refresh the token
+ * file and this stylesheet follows. v2 retired the gold UI accent, so none of
+ * the deprecated `--color-accent*`, `--color-gold-ink` or `--secondary-*`
+ * aliases are read here.
  */
 @import './tokens/sqrdao.css';
 
 :root {
-  /* Native parts (scrollbars, option lists, form chrome) follow the theme. */
+  /* Native parts (scrollbars, option lists, form chrome) follow the theme.
+     theme.ts and the inline script in index.html move it with `data-theme`. */
   color-scheme: dark;
 
-  /* Derived, not invented: a third text level the system does not name, mixed
-     down from secondary text toward the page so it tracks both modes. */
-  --ink-faint: color-mix(in srgb, var(--color-text-secondary) 62%, var(--color-background));
-
-  /* Ink ON a gold fill is --color-on-accent; gold TEXT on the page is
-     --color-gold-ink, which darkens in light mode. sqrDES v1.3.0 split the old
-     --color-accent-text into these two roles, so neither is shimmed here. */
-
-  /* Guideline track is pure black, which only holds on the dark canvas. */
-  --track: var(--color-black);
-
-  /* Source-language markers. Gold and teal are the system's warm/cool pair;
-     gold stays dominant, teal appears only as decoration (a stripe, a dot).
-     Info blue marks Chinese, likewise only as a stripe. None is ever the
-     only signal — every marker sits beside a text label. */
-  --mark-vi: var(--color-accent);
-  --mark-en: var(--secondary-accent-main);
-  --mark-zh: var(--color-semantic-info);
-
-  /* Semantic fills are the 700 shades. Semantic *text* and glows on this dark
-     canvas are the 300 shades: 700 on #0A0A0A runs as low as 2.2:1. */
-  --live-fill: var(--color-semantic-success);
-  --live-glow: var(--color-semantic-success-text-dark);
+  /* Status colours. Semantic 700 shades are fills, but on the dark canvas
+     error 700 is 2.2:1, under the 3:1 a status dot needs, so dark mode takes
+     the 300 text shades and light mode the light text shades (all 3:1+). */
+  --ok: var(--color-semantic-success-text-dark);
+  --warn: var(--color-semantic-warning-text-dark);
+  --err: var(--color-semantic-error-text-dark);
+  /* Recording fill: error 700 carries white ink at 9:1 in both themes. */
   --rec-fill: var(--color-semantic-error);
-  --rec-glow: var(--color-semantic-error-text-dark);
-  /* Error as *text*: the 300 shade on dark, the 700 shade on light (8.5:1). */
-  --rec-ink: var(--color-semantic-error-text-dark);
-  --warn-fill: var(--color-semantic-warning);
-  --warn-glow: var(--color-semantic-warning-text-dark);
 }
 
 [data-theme='light'] {
   color-scheme: light;
-  --track: var(--color-surface-alt);
-  --rec-ink: var(--color-semantic-error);
+  --ok: var(--color-semantic-success-text-light);
+  --warn: var(--color-semantic-warning-text-light);
+  --err: var(--color-semantic-error-text-light);
 }
 
 * {
@@ -65,14 +48,22 @@ body {
   background: var(--color-background);
   color: var(--color-text-primary);
   font-family: var(--font-body-font-family);
-  font-size: var(--font-body-font-size);
+  font-size: 1rem;
   line-height: var(--font-body-line-height);
+  letter-spacing: var(--font-body-letter-spacing);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
 
+button,
+input,
+select {
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+/* White on dark, #181818 on light, 4px clear of the control. */
 :focus-visible {
-  /* Gold on dark, gold-ink on light: gold alone is ~1.5:1 on the light canvas. */
   outline: var(--component-focus-outline);
   outline-offset: var(--component-focus-outline-offset);
 }
@@ -84,24 +75,22 @@ body {
   top: var(--spacing-md);
   z-index: 1300;
   transform: translateY(-200%);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  font-weight: var(--component-button-font-weight);
+  background: var(--component-button-background);
+  color: var(--component-button-color);
   padding: var(--spacing-sm) var(--spacing-md);
   border-radius: var(--component-button-radius);
   text-decoration: none;
-  transition: transform 0.2s ease-in-out;
 }
 
 .skip:focus-visible {
   transform: none;
 }
 
-/* Guideline scrollbar: 7px, black track, #222 thumb lightening on hover. The
-   feed is the only thing on the page that scrolls. */
+/* The feed is the only thing on the page that scrolls: a thin square thumb
+   in the line colour, no track. */
 .feed {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-border) var(--track);
+  scrollbar-color: var(--color-line) transparent;
 }
 
 .feed::-webkit-scrollbar {
@@ -109,39 +98,36 @@ body {
 }
 
 .feed::-webkit-scrollbar-track {
-  background: var(--track);
+  background: transparent;
 }
 
 .feed::-webkit-scrollbar-thumb {
-  background: var(--color-border);
-  border-radius: 16px;
+  background: var(--color-line);
 }
 
 .feed::-webkit-scrollbar-thumb:hover {
-  background: var(--color-text-secondary);
+  background: var(--color-control-border);
 }
 
+/* Full bleed with the website's gutter, as on sqrdao.com. */
 .stage {
   height: 100dvh;
-  max-width: 720px;
-  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  padding: max(var(--spacing-md), env(safe-area-inset-top)) var(--spacing-md)
+  padding: max(var(--spacing-md), env(safe-area-inset-top)) var(--spacing-gutter)
     max(var(--spacing-sm), env(safe-area-inset-bottom));
 }
 
 /* ── section label ──────────────────────────────────────────────────────────
-   The system's eyebrow: IBM Plex Mono, 600, 0.1em, uppercase, gold at 0.85
-   opacity. Reused wherever a label sits above or beside content. */
+   The website's eyebrow: Inter regular, uppercase, 0.05em, neutral. 12px is
+   its small-screen size; this page's labels sit beside content, so it uses
+   that everywhere. */
 .eyebrow {
-  font-family: var(--font-label-font-family);
+  font-size: 0.75rem;
   font-weight: var(--font-label-font-weight);
-  font-size: var(--font-label-font-size);
   letter-spacing: var(--font-label-letter-spacing);
   text-transform: var(--font-label-text-transform);
-  color: var(--color-gold-ink);
-  opacity: 0.85;
+  color: var(--color-text-secondary);
 }
 
 /* ── header ─────────────────────────────────────────────────────────────── */
@@ -151,18 +137,19 @@ body {
   justify-content: space-between;
   gap: var(--spacing-md);
   padding-bottom: var(--spacing-md);
+  border-bottom: 1px solid var(--color-line);
 }
 
 /* The sqrDAO wordmark, sized by height so its proportions are untouched, with
-   clear space held below it — both BRAND-KIT.md rules. It is never tinted:
+   clear space held below it (both BRAND-KIT.md rules). It is never tinted:
    the brand ships a white cut and a black cut, and the theme picks one rather
    than recolouring either. `display: none` on the unused cut keeps it out of
    the accessibility tree too, so the name is announced once. */
 .logo {
   display: block;
-  height: 15px;
+  height: 16px;
   width: auto;
-  margin-bottom: var(--spacing-sm);
+  margin-bottom: 12px;
 }
 
 .logo-light {
@@ -177,20 +164,20 @@ body {
   display: block;
 }
 
+/* Tight and large, not heavy: the website's subheading. */
 .wordmark {
-  font-family: var(--font-display-font-family);
-  /* 700 is the top of the Instrument Sans weight axis; above it the browser
-     fakes a bold and distorts the letterforms. */
-  font-weight: var(--font-display-font-weight);
-  font-size: clamp(1.5rem, 4.5vw, 1.9rem);
-  line-height: 1.2;
-  letter-spacing: -0.01em;
+  font-family: var(--font-subheading-font-family);
+  font-weight: var(--font-subheading-font-weight);
+  font-size: clamp(1.5rem, 1.1rem + 1.4vw, 2.2rem);
+  line-height: var(--font-subheading-line-height);
+  letter-spacing: var(--font-subheading-letter-spacing);
+  color: var(--color-text-strong);
 }
 
+/* The website's emphasis: same face, upright, stepped back to grey. */
 .wordmark em {
-  font-style: italic;
-  font-weight: 500;
-  color: var(--color-gold-ink);
+  font-style: normal;
+  color: var(--color-text-secondary);
 }
 
 .meta {
@@ -199,16 +186,15 @@ body {
   align-items: center;
   justify-content: flex-end;
   gap: var(--spacing-sm);
-  padding-top: 2px;
 }
 
-/* Icon-only chip: square, the glyph centred, showing the current setting. */
+/* Icon-only, square, showing the current setting. */
 .theme-toggle {
   display: grid;
   place-items: center;
   align-self: stretch;
+  min-width: 36px;
   padding: 0 var(--spacing-sm);
-  color: var(--color-text-secondary);
 }
 
 .theme-toggle svg {
@@ -221,215 +207,192 @@ body {
   display: block;
 }
 
-/* The status line sits under the chips, on its own row. */
+/* The status line sits under the controls, on its own row. */
 .meta .status {
   flex-basis: 100%;
   justify-content: flex-end;
 }
 
-/* A caret for the selects that drop their native chrome — without one a
-   picker reads as a label. Two gradient triangles, so it takes the text
-   colour from the tokens instead of a hex baked into an SVG. */
+/* A caret for the selects that drop their native chrome; without one a picker
+   reads as a label. Two gradient triangles, so it takes the text colour from
+   the tokens instead of a hex baked into an SVG. */
 .pair,
 .mic-select {
-  --caret: var(--color-text-secondary);
+  --caret: currentColor;
   background-image:
     linear-gradient(45deg, transparent 50%, var(--caret) 50%),
     linear-gradient(135deg, var(--caret) 50%, transparent 50%);
   background-size: 4px 4px;
   background-position:
-    calc(100% - 13px) 50%,
-    calc(100% - 9px) 50%;
+    calc(100% - 14px) 50%,
+    calc(100% - 10px) 50%;
   background-repeat: no-repeat;
 }
 
-/* Chip: 4px radius, the component chip fill and border. A select, so the
-   pair can be changed where it is shown. */
+/* Header controls: the website's outline button at header size. */
 .pair,
 .top .history-button,
 .theme-toggle {
   appearance: none;
-  font-family: var(--font-label-font-family);
-  font-weight: var(--font-label-font-weight);
-  font-size: 0.6rem;
-  letter-spacing: var(--font-label-letter-spacing);
-  text-transform: uppercase;
+  min-height: 36px;
+  font-size: 0.875rem;
+  font-weight: 400;
   color: var(--color-text-primary);
-  background-color: var(--component-chip-background);
-  border: var(--component-chip-border);
-  border-radius: 4px;
-  padding: 5px var(--spacing-sm);
+  background-color: transparent;
+  border: var(--component-button-outline-border);
+  border-radius: var(--component-button-outline-radius);
+  padding: 0 12px;
   white-space: nowrap;
-  line-height: 1.5;
+  line-height: 1.2;
   cursor: pointer;
   transition: var(--component-button-transition);
 }
 
 .pair {
-  padding-right: 22px;
+  padding-right: 28px;
 }
 
 .pair:hover,
 .top .history-button:hover:not(:disabled),
 .theme-toggle:hover {
+  color: var(--color-text-strong);
   border-color: var(--color-text-secondary);
 }
 
 .status {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-family: var(--font-label-font-family);
-  font-weight: var(--font-label-font-weight);
-  font-size: 0.62rem;
-  letter-spacing: 0.08em;
+  gap: var(--spacing-sm);
+  font-size: 0.75rem;
+  letter-spacing: var(--font-label-letter-spacing);
   text-transform: uppercase;
   color: var(--color-text-secondary);
   white-space: nowrap;
 }
 
+/* A 6px square, the website's marker shape. Colour is never the only signal:
+   the status text beside it says the same thing in words. */
 .status .dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ink-faint);
-  transition: background 0.25s ease-in-out;
+  width: 6px;
+  height: 6px;
+  background: var(--color-control-border);
+  transition: background-color 160ms ease;
 }
 
 .status[data-state='connecting'] .dot {
-  background: var(--color-accent);
-  animation: pulse 1.6s ease-in-out infinite;
+  background: var(--color-text-strong);
+  animation: blink 1.2s steps(2, jump-none) infinite;
 }
 
 .status[data-state='open'] .dot {
-  background: var(--live-fill);
-  box-shadow: 0 0 10px var(--live-glow);
+  background: var(--ok);
 }
 
 /* These are the states renderStatus() can actually set. It maps 'live' to
    'open' and 'closed' to 'idle', so the feed's whole vocabulary is idle,
-   connecting, open, degraded and unavailable — the last two used to fall
+   connecting, open, degraded and unavailable. The last two used to fall
    through to the idle dot, leaving a broken session looking like a resting
    one at the exact moment the operator is checking. */
 .status[data-state='degraded'] .dot {
-  background: var(--warn-fill);
-  box-shadow: 0 0 10px var(--warn-glow);
+  background: var(--warn);
 }
 
 .status[data-state='unavailable'] .dot {
-  background: var(--rec-fill);
-  box-shadow: 0 0 10px var(--rec-glow);
+  background: var(--err);
 }
 
-/* ── transcript feed ────────────────────────────────────────────────────── */
+/* ── transcript feed ────────────────────────────────────────────────────────
+   This is what goes on the big screen in the room: large type, strong ink,
+   no decoration over the words. */
 .feed {
   flex: 1;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm);
-  padding: 2px 2px var(--spacing-md);
+  gap: 12px;
+  padding: var(--spacing-lg) 2px var(--spacing-md);
 }
 
 .empty {
   margin: auto;
   text-align: center;
-  animation: fadeDown 0.6s ease-out both;
+  animation: fadeIn 0.6s var(--component-motion-ease) both;
 }
 
 .empty-vi {
-  font-size: 1.35rem;
-  font-weight: 500;
-  color: var(--color-text-secondary);
+  font-size: clamp(1.35rem, 1rem + 1.2vw, 2rem);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--color-text-primary);
 }
 
 .empty-en {
-  font-size: 0.62rem;
   margin-top: var(--spacing-sm);
 }
 
-/* Card: the component card surface and hairline at 16px, flat at rest — the
-   system is flat-first and introduces elevation only on hover. */
-/* `flex-shrink: 0`: the feed is a scrolling flex column, and `overflow:
-   hidden` drops a card's minimum height to zero, so without it a full feed
-   squashed every card to fit and clipped the text — the translation line
-   first — instead of scrolling. */
+/* Card: the website's square card, flat, 1px border. `flex-shrink: 0`: the
+   feed is a scrolling flex column, and `overflow: hidden` drops a card's
+   minimum height to zero, so without it a full feed squashed every card to
+   fit and clipped the text (the translation line first) instead of
+   scrolling. No hover effect: cards in a live feed reflow under the pointer
+   as new ones arrive, and a moving card would drag the reader's line. */
 .utt {
   position: relative;
   flex-shrink: 0;
   overflow: hidden;
   background: var(--component-card-background);
+  color: var(--component-card-color);
   border: var(--component-card-border);
   border-radius: var(--component-card-radius);
-  padding: var(--spacing-md);
-  box-shadow: none;
-  transition: border-color 0.2s ease-in-out, box-shadow 0.3s ease-in-out;
-  animation: fadeDown 0.35s ease-out both;
+  padding: var(--component-card-padding);
+  animation: fadeIn 0.4s var(--component-motion-ease) both;
 }
 
-.utt:hover {
-  /* No translateY here: cards in a live feed reflow under the pointer as new
-     ones arrive, and a lifting card would drag the reader's line with it. */
-  border-color: var(--color-accent);
-  box-shadow: var(--component-card-hover-shadow);
+/* Older captions step back so the newest (first) one carries the room. */
+.utt + .utt {
+  background: transparent;
+  border-color: var(--color-line);
 }
 
-/* Card accent stripe — the system's 3px gold gradient, wiped in on arrival.
-   It also carries the source language, which is why the EN card re-points it
-   to teal: decoration, never the only signal (the tag says so in words). */
-.utt::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 3px;
-  background: linear-gradient(
-    90deg,
-    var(--stripe, var(--color-accent)) 0%,
-    color-mix(in srgb, var(--stripe, var(--color-accent)) 60%, transparent) 50%,
-    transparent 100%
-  );
-  transform: scaleX(0);
-  transform-origin: left;
-  animation: stripeIn 0.6s cubic-bezier(0.25, 1, 0.5, 1) 0.1s both;
-}
-
-.utt[data-lang='vi'] {
-  --stripe: var(--mark-vi);
-}
-
-.utt[data-lang='en'] {
-  --stripe: var(--mark-en);
-}
-
-.utt[data-lang='zh'] {
-  --stripe: var(--mark-zh);
-}
-
+/* Source language, in words: "EN → Tiếng Việt". The 6px square is the
+   website's marker, in the text colour; no colour coding by language. */
 .utt .tag {
-  font-family: var(--font-label-font-family);
-  font-weight: var(--font-label-font-weight);
-  font-size: 0.6rem;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font-size: 0.75rem;
   letter-spacing: var(--font-label-letter-spacing);
   text-transform: uppercase;
-  color: var(--color-gold-ink);
-  opacity: 0.85;
+  color: var(--color-text-secondary);
+}
+
+.utt .tag::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: currentColor;
 }
 
 .utt .original {
-  margin-top: var(--spacing-xs);
-  font-size: 0.92rem;
+  margin-top: var(--spacing-sm);
+  font-size: clamp(0.95rem, 0.8rem + 0.45vw, 1.3rem);
+  line-height: 1.45;
   color: var(--color-text-secondary);
-  line-height: var(--font-body-line-height);
+  overflow-wrap: anywhere;
 }
 
-/* The translation is the reason the page exists: primary ink, largest type,
-   heaviest weight on the card. The source above it stays secondary. */
+/* The translation is the reason the page exists: strongest ink, largest
+   type, scaling up with the screen so it reads from the back of a room
+   (20px on a phone, ~37px at 1440 wide, capped at 44px). */
 .utt .translated {
-  margin-top: 6px;
-  font-size: 1.18rem;
+  margin-top: var(--spacing-xs);
+  font-size: clamp(1.25rem, 0.9rem + 1.6vw, 2.75rem);
   font-weight: 600;
-  line-height: 1.45;
-  color: var(--color-text-primary);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--color-text-strong);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .utt.final .translated:empty {
@@ -438,32 +401,33 @@ body {
 
 .utt:not(.final) .translated::after {
   content: '▏';
-  color: var(--color-gold-ink);
-  animation: caret 0.8s steps(1) infinite;
+  color: var(--color-text-secondary);
+  animation: blink 0.8s steps(2, jump-none) infinite;
 }
 
 /* ── bottom deck ────────────────────────────────────────────────────────── */
 .deck {
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-line);
   padding-top: var(--spacing-sm);
 }
 
 .hint {
   text-align: center;
-  font-size: 0.72rem;
-  color: var(--ink-faint);
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
   min-height: 1.1em;
 }
 
-/* Actual technical readout — the one place JetBrains Mono belongs. */
+/* Actual technical readout: the one place JetBrains Mono belongs. */
 .diag {
   text-align: center;
   font-family: var(--font-mono-font-family);
-  font-size: 0.62rem;
-  color: var(--ink-faint);
+  font-size: 0.6875rem;
+  letter-spacing: 0;
+  color: var(--color-text-secondary);
   padding-bottom: var(--spacing-xs);
   /* Wraps rather than ellipsing. Truncating this line hid the socket and
-     frame counters off the right edge — the half that says whether the model
+     frame counters off the right edge: the half that says whether the model
      is answering at all, which is the reason to read it. */
   white-space: normal;
   overflow-wrap: anywhere;
@@ -475,24 +439,29 @@ body {
   display: flex;
   justify-content: center;
   align-items: baseline;
-  gap: var(--spacing-sm);
-  font-size: 0.72rem;
-  color: var(--ink-faint);
+  gap: 12px;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
   padding-bottom: var(--spacing-xs);
   overflow-wrap: anywhere;
 }
 
+/* The website's text link: inherits the text colour, 1px underline in the
+   control border colour, brightening on hover. */
 .link-button {
   appearance: none;
-  padding: 0;
+  padding: 0 0 1px;
   background: none;
   border: none;
-  color: var(--color-gold-ink);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  border-bottom: var(--component-text-link-border);
+  color: var(--color-text-primary);
   cursor: pointer;
+  transition: var(--component-text-link-transition);
+}
+
+.link-button:hover {
+  color: var(--color-text-strong);
+  border-bottom-color: currentColor;
 }
 
 /* ── sign-in gate ───────────────────────────────────────────────────────────
@@ -506,14 +475,14 @@ body:not([data-auth='in']) .stage {
 .gate {
   display: none;
   min-height: 100dvh;
-  max-width: 420px;
+  max-width: 440px;
   margin: 0 auto;
-  padding: var(--spacing-lg) var(--spacing-md);
+  padding: var(--spacing-xl) var(--spacing-gutter);
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  animation: fadeDown 0.6s ease-out both;
+  animation: fadeIn 0.6s var(--component-motion-ease) both;
 }
 
 body:not([data-auth='in']):not([data-auth='pending']) .gate {
@@ -525,29 +494,20 @@ body:not([data-auth='in']):not([data-auth='pending']) .gate {
 }
 
 .gate-vi {
-  font-size: 1.35rem;
-  font-weight: 500;
-  color: var(--color-text-secondary);
+  font-size: 1.25rem;
+  color: var(--color-text-primary);
 }
 
 .gate-en {
-  font-size: 0.62rem;
-  margin-top: var(--spacing-sm);
+  margin-top: var(--spacing-xs);
 }
 
 .gate-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: var(--spacing-sm);
+  gap: 12px;
   margin-top: var(--spacing-lg);
-}
-
-/* Two classes: `.history-button` is declared later and would win a tie. */
-.gate-actions .gate-primary,
-.gate-form .gate-primary {
-  background: var(--color-accent);
-  color: var(--color-on-accent);
 }
 
 .gate-actions [hidden] {
@@ -556,7 +516,7 @@ body:not([data-auth='in']):not([data-auth='pending']) .gate {
 
 .gate-form {
   display: none;
-  width: min(320px, 100%);
+  width: min(340px, 100%);
   flex-direction: column;
   align-items: stretch;
   gap: var(--spacing-xs);
@@ -570,36 +530,29 @@ body[data-auth='out'] .gate-form {
 
 .gate-or {
   text-align: center;
-  font-size: 0.62rem;
-  margin: var(--spacing-md) 0 var(--spacing-xs);
+  margin: var(--spacing-lg) 0 var(--spacing-sm);
 }
 
 .gate-form label {
-  font-family: var(--font-label-font-family);
-  font-weight: var(--font-label-font-weight);
-  font-size: 0.62rem;
-  letter-spacing: var(--font-label-letter-spacing);
-  text-transform: var(--font-label-text-transform);
-  color: var(--color-gold-ink);
-  opacity: 0.85;
-  margin-top: var(--spacing-xs);
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+  margin-top: var(--spacing-sm);
 }
 
-/* Same well as the history picker: page canvas inside, hairline, 8px. */
+/* Square-ish field, transparent on the page, control-border outline. */
 .gate-form input {
-  padding: var(--spacing-sm) 12px;
-  background: var(--color-background);
-  border: 1px solid var(--color-border);
+  min-height: 48px;
+  padding: 0 14px;
+  background: transparent;
+  border: var(--component-button-outline-border);
   border-radius: var(--component-button-radius);
-  color: var(--color-text-primary);
-  font: inherit;
+  color: var(--color-text-strong);
   /* 16px: anything smaller makes iOS Safari zoom the page on focus. */
   font-size: 1rem;
   transition: var(--component-button-transition);
 }
 
-.gate-form input:hover,
-.gate-form input:focus {
+.gate-form input:hover {
   border-color: var(--color-text-secondary);
 }
 
@@ -607,29 +560,33 @@ body[data-auth='out'] .gate-form {
 .gate-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  padding: 3px;
+  gap: 2px;
+  padding: 2px;
   margin-bottom: var(--spacing-xs);
-  border: 1px solid var(--color-border);
+  border: var(--component-button-outline-border);
   border-radius: var(--component-button-radius);
 }
 
 .gate-tabs button {
   appearance: none;
+  min-height: 36px;
   padding: var(--spacing-xs) var(--spacing-sm);
   background: none;
   border: none;
-  border-radius: calc(var(--component-button-radius) - 3px);
+  border-radius: 2px;
   color: var(--color-text-secondary);
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
+  font-size: 0.8125rem;
   cursor: pointer;
   transition: var(--component-button-transition);
 }
 
+.gate-tabs button:hover {
+  color: var(--color-text-strong);
+}
+
 .gate-tabs button[aria-selected='true'] {
-  background: var(--component-chip-background);
-  color: var(--color-text-primary);
+  background: var(--component-button-background);
+  color: var(--component-button-color);
 }
 
 .gate-password-field {
@@ -639,8 +596,8 @@ body[data-auth='out'] .gate-form {
 }
 
 .gate-hint {
-  font-size: 0.72rem;
-  color: var(--ink-faint);
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
 }
 
 .gate-hint:empty {
@@ -648,19 +605,19 @@ body[data-auth='out'] .gate-form {
 }
 
 .gate-form #gate-submit {
-  margin-top: var(--spacing-sm);
+  margin-top: var(--spacing-md);
 }
 
 .gate-links {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--spacing-xs);
-  margin-top: var(--spacing-sm);
+  gap: 12px;
+  margin-top: var(--spacing-md);
 }
 
 .gate-links .link-button {
-  font-size: 0.78rem;
+  font-size: 0.875rem;
 }
 
 /* The link needs only the address; signing up needs no reset link. */
@@ -674,8 +631,8 @@ body[data-auth='out'] .gate-form {
   margin-top: var(--spacing-md);
   font-size: 0.875rem;
   color: var(--color-text-primary);
-  border-left: 3px solid var(--warn-fill);
-  padding-left: var(--spacing-sm);
+  border-left: 2px solid var(--warn);
+  padding-left: 12px;
   text-align: left;
 }
 
@@ -683,19 +640,19 @@ body[data-auth='out'] .gate-form {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: var(--spacing-sm);
+  gap: 12px;
   padding: var(--spacing-sm) 0 var(--spacing-xs);
 }
 
-/* Primary button, taken round: gold fill, #181818 label, flat at rest. */
+/* The page's one primary action: the website's solid control, square. */
 .mic {
   appearance: none;
-  width: 78px;
-  height: 78px;
-  border-radius: 50%;
-  border: 1px solid var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
+  width: 72px;
+  height: 72px;
+  border-radius: var(--component-button-radius);
+  border: none;
+  background: var(--component-button-background);
+  color: var(--component-button-color);
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -703,75 +660,73 @@ body[data-auth='out'] .gate-form {
 }
 
 .mic:hover {
-  background: var(--color-accent-hover);
-  border-color: var(--color-accent-hover);
-  box-shadow: 0 4px 12px rgba(255, 199, 0, 0.2);
+  background: var(--component-button-hover-background);
 }
 
-/* Recording. The fill is the canonical error 700; the liveness is a halo in
-   the 300 shade, which is what actually reads on a near-black page.
-   (The old ring was driven by a `--level` property nothing ever set, so it
-   never rendered at all.) */
+.mic:active {
+  background: var(--component-button-active-background);
+}
+
+/* Recording: error 700 with white ink, and a square ring in the error text
+   shade two pixels out, so it reads as "on air" without a glow. */
 .mic.on {
   background: var(--rec-fill);
-  border-color: var(--rec-glow);
   color: var(--color-white);
-  animation: halo 2s ease-in-out infinite;
+  box-shadow:
+    0 0 0 3px var(--color-background),
+    0 0 0 5px var(--err);
 }
 
 .mic.on:hover {
   background: var(--rec-fill);
-  box-shadow: none;
 }
 
 /* Direction. Sits opposite the microphone picker so the two controls that
-   decide what the feed hears bracket the button that starts it. */
+   decide what the feed hears bracket the button that starts it. A segmented
+   outline control; the selected side takes the solid control fill. */
 .direction {
   justify-self: end;
   display: flex;
   gap: 2px;
   padding: 2px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
+  border: var(--component-button-outline-border);
   border-radius: var(--component-button-radius);
 }
 
 .direction button {
   appearance: none;
+  min-height: 32px;
   border: none;
   background: none;
-  border-radius: 6px;
+  border-radius: 2px;
   color: var(--color-text-secondary);
-  font-family: var(--font-label-font-family);
-  font-size: 0.6rem;
-  font-weight: var(--font-label-font-weight);
-  letter-spacing: 0.06em;
-  padding: 7px var(--spacing-sm);
+  font-size: 0.75rem;
+  letter-spacing: var(--font-label-letter-spacing);
+  padding: 0 10px;
   cursor: pointer;
   transition: var(--component-button-transition);
 }
 
 .direction button:hover {
-  color: var(--color-text-primary);
+  color: var(--color-text-strong);
 }
 
-/* Selected reads as the system's primary button: gold fill, dark label. */
 .direction button[aria-pressed='true'] {
-  background: var(--color-accent);
-  color: var(--color-on-accent);
+  background: var(--component-button-background);
+  color: var(--component-button-color);
 }
 
 .mic-select {
   justify-self: start;
-  max-width: 200px;
+  max-width: 220px;
+  min-height: 36px;
   appearance: none;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background-color: transparent;
+  border: var(--component-button-outline-border);
   border-radius: var(--component-button-radius);
   color: var(--color-text-secondary);
-  font-family: var(--font-body-font-family);
-  font-size: 0.72rem;
-  padding: 8px 24px 8px 10px;
+  font-size: 0.8125rem;
+  padding: 0 28px 0 12px;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -781,11 +736,11 @@ body[data-auth='out'] .gate-form {
 
 .mic-select:hover {
   border-color: var(--color-text-secondary);
-  color: var(--color-text-primary);
+  color: var(--color-text-strong);
 }
 
 @media (max-width: 460px) {
-  /* No room for the chips beside the title: History and the theme toggle
+  /* No room for the controls beside the title: History and the theme toggle
      share a row, the pair and the status sit under them at the same width. */
   .meta {
     display: grid;
@@ -801,21 +756,35 @@ body[data-auth='out'] .gate-form {
     text-align: left;
   }
 
+  .controls {
+    gap: var(--spacing-sm);
+  }
+
+  .mic {
+    width: 64px;
+    height: 64px;
+  }
+
   .direction button {
-    padding: 7px 6px;
+    padding: 0 5px;
+    font-size: 0.6875rem;
     letter-spacing: 0;
   }
 
   .mic-select {
-    max-width: 120px;
+    max-width: 104px;
+  }
+
+  .utt {
+    padding: var(--spacing-md);
   }
 }
 
-/* ── keyframes (sqrDES globals.css) ─────────────────────────────────────── */
-@keyframes fadeDown {
+/* ── keyframes ──────────────────────────────────────────────────────────── */
+@keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(-8px);
+    transform: translateY(-6px);
   }
   to {
     opacity: 1;
@@ -823,59 +792,12 @@ body[data-auth='out'] .gate-form {
   }
 }
 
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 0.4;
-    transform: scale(1);
+@keyframes blink {
+  from {
+    opacity: 1;
   }
-  50% {
-    opacity: 0.7;
-    transform: scale(1.05);
-  }
-}
-
-@keyframes stripeIn {
   to {
-    transform: scaleX(1);
-  }
-}
-
-@keyframes halo {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--rec-glow) 45%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 14px color-mix(in srgb, var(--rec-glow) 0%, transparent);
-  }
-}
-
-@keyframes caret {
-  50% {
     opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .utt,
-  .utt::before,
-  .empty,
-  .status .dot,
-  .utt:not(.final) .translated::after,
-  .mic.on {
-    animation: none;
-  }
-
-  .utt::before {
-    transform: none;
-  }
-
-  .skip,
-  .mic,
-  .direction button,
-  .mic-select {
-    transition: none;
   }
 }
 
@@ -883,27 +805,26 @@ body[data-auth='out'] .gate-form {
   display: none !important;
 }
 
-/* ── history dialog ─────────────────────────────────────────────────────────
-   A modal: card surface at the 16px modal radius, lifted with the system's
-   float shadow — the one place off the feed that is allowed elevation at rest. */
+/* ── dialogs ────────────────────────────────────────────────────────────────
+   History and requests: a square card over a dimmed page. Flat; the backdrop
+   is what lifts it. */
 #history-dialog,
 #requests-dialog {
   margin: auto;
-  width: min(680px, calc(100vw - 2 * var(--spacing-md)));
+  width: min(720px, calc(100vw - 2 * var(--spacing-md)));
   max-height: 85dvh;
   padding: var(--spacing-lg);
   background: var(--component-card-background);
   border: var(--component-card-border);
   border-radius: var(--component-card-radius);
-  box-shadow: var(--component-tooltip-shadow);
-  color: var(--color-text-primary);
+  color: var(--component-card-color);
   overflow: auto;
-  animation: fadeDown 0.35s ease-out both;
+  animation: fadeIn 0.4s var(--component-motion-ease) both;
 }
 
 #history-dialog::backdrop,
 #requests-dialog::backdrop {
-  background: color-mix(in srgb, var(--color-black) 65%, transparent);
+  background: color-mix(in srgb, var(--color-black) 70%, transparent);
 }
 
 /* Also usable as a non-modal panel on browsers without native dialog support. */
@@ -925,15 +846,17 @@ body[data-auth='out'] .gate-form {
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-md);
-  margin-bottom: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
 }
 
 #history-title,
 #requests-title {
-  font-family: var(--font-heading-font-family);
-  font-weight: var(--font-heading-font-weight);
-  font-size: 1.25rem;
-  line-height: 1.2;
+  font-family: var(--font-subheading-font-family);
+  font-weight: var(--font-subheading-font-weight);
+  font-size: clamp(1.4rem, 1.1rem + 1vw, 1.9rem);
+  line-height: var(--font-subheading-line-height);
+  letter-spacing: var(--font-subheading-letter-spacing);
+  color: var(--color-text-strong);
 }
 
 #history-dialog p,
@@ -943,35 +866,30 @@ body[data-auth='out'] .gate-form {
   margin-bottom: var(--spacing-md);
 }
 
-/* The field label is a section label: mono, uppercase, gold ink. */
 #history-dialog label {
   display: block;
-  font-family: var(--font-label-font-family);
-  font-weight: var(--font-label-font-weight);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   letter-spacing: var(--font-label-letter-spacing);
   text-transform: var(--font-label-text-transform);
-  color: var(--color-gold-ink);
-  opacity: 0.85;
+  color: var(--color-text-secondary);
 }
 
 #history-dialog #history-error {
   color: var(--color-text-primary);
-  border-left: 3px solid var(--warn-fill);
-  padding-left: var(--spacing-sm);
+  border-left: 2px solid var(--warn);
+  padding-left: 12px;
 }
 
-/* Input: 8px radius on the page canvas, so it reads as a well in the card. */
 #history-session {
   display: block;
   width: 100%;
+  min-height: 44px;
   margin: var(--spacing-sm) 0 var(--spacing-md);
-  padding: var(--spacing-sm) 12px;
-  background: var(--color-background);
-  border: 1px solid var(--color-border);
+  padding: 0 12px;
+  background: transparent;
+  border: var(--component-button-outline-border);
   border-radius: var(--component-button-radius);
-  color: var(--color-text-primary);
-  font: inherit;
+  color: var(--color-text-strong);
   font-size: 0.875rem;
   cursor: pointer;
   transition: var(--component-button-transition);
@@ -984,65 +902,75 @@ body[data-auth='out'] .gate-form {
 .history-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--spacing-sm);
+  gap: 12px;
   margin-bottom: var(--spacing-md);
 }
 
-/* Secondary / outlined button: gold hairline, gold-ink label, filling gold on
-   hover. The chip-sized header button overrides this above. */
+/* The website's outline button. The header's controls shrink it above. */
 .history-button {
   appearance: none;
-  padding: var(--spacing-sm) var(--spacing-md);
+  min-height: 44px;
+  padding: 0 var(--spacing-control-x);
   background: transparent;
-  border: 1px solid var(--color-accent);
-  border-radius: var(--component-button-radius);
-  color: var(--color-gold-ink);
-  font-family: var(--font-body-font-family);
-  font-size: 0.875rem;
-  font-weight: 600;
+  border: var(--component-button-outline-border);
+  border-radius: var(--component-button-outline-radius);
+  color: var(--color-text-primary);
+  font-size: 0.9375rem;
+  font-weight: 400;
   cursor: pointer;
   transition: var(--component-button-transition);
 }
 
 .history-button:hover:not(:disabled) {
-  background: var(--color-accent);
-  color: var(--color-on-accent);
+  color: var(--color-text-strong);
+  border-color: var(--color-text-secondary);
 }
 
-/* Primary: the one action the dialog is for. */
-#history-download {
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  font-weight: var(--component-button-font-weight);
+/* Primary: the one action each surface is for. The solid control: #EEEEEC
+   with dark ink on dark, #181818 with white ink on light. */
+.gate-actions .gate-primary,
+.gate-form .gate-primary,
+#history-download,
+.request-actions .approve {
+  background: var(--component-button-background);
+  border-color: transparent;
+  color: var(--component-button-color);
 }
 
-#history-download:hover:not(:disabled) {
-  background: var(--color-accent-hover);
-  border-color: var(--color-accent-hover);
+.gate-actions .gate-primary:hover:not(:disabled),
+.gate-form .gate-primary:hover:not(:disabled),
+#history-download:hover:not(:disabled),
+.request-actions .approve:hover:not(:disabled) {
+  background: var(--component-button-hover-background);
+  border-color: transparent;
+  color: var(--component-button-color);
 }
 
-/* Destructive: error hairline and text, pushed to the far end of the row. */
+.gate-form .gate-primary {
+  min-height: 48px;
+}
+
+/* Destructive: error outline and text, pushed to the far end of the row. */
 #history-delete {
   margin-left: auto;
-  border-color: var(--rec-fill);
-  color: var(--rec-ink);
+  border-color: var(--err);
+  color: var(--err);
 }
 
 #history-delete:hover:not(:disabled) {
   background: var(--rec-fill);
+  border-color: var(--rec-fill);
   color: var(--color-white);
 }
 
-/* Close is a way out, not an action: neutral hairline, secondary ink. */
-#history-close {
-  border-color: var(--color-border);
+/* Close is a way out, not an action: quieter outline, secondary ink. */
+#history-close,
+#requests-close {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 0.875rem;
+  border-color: var(--color-line);
   color: var(--color-text-secondary);
-}
-
-#history-close:hover {
-  background: transparent;
-  border-color: var(--color-text-secondary);
-  color: var(--color-text-primary);
 }
 
 /* Guideline disabled state: 0.38, not-allowed, no hover. */
@@ -1058,9 +986,8 @@ body[data-auth='out'] .gate-form {
   overflow: auto;
   padding: var(--spacing-md);
   background: var(--color-background);
-  border: 1px solid var(--color-border);
-  border-radius: var(--component-button-radius);
-  color: var(--color-text-secondary);
+  border: 1px solid var(--color-line);
+  color: var(--color-text-primary);
   font: inherit;
   font-size: 0.875rem;
   line-height: var(--font-body-line-height);
@@ -1070,20 +997,6 @@ body[data-auth='out'] .gate-form {
 
 #history-transcript:empty {
   display: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #history-dialog,
-#requests-dialog {
-    animation: none;
-  }
-
-  .pair,
-  .theme-toggle,
-  .history-button,
-  #history-session {
-    transition: none;
-  }
 }
 
 /* ── access requests (admins) ───────────────────────────────────────────────
@@ -1102,13 +1015,13 @@ body[data-auth='out'] .gate-form {
   grid-template-columns: 1fr auto;
   align-items: center;
   gap: var(--spacing-xs) var(--spacing-md);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border: 1px solid var(--color-border);
-  border-radius: var(--component-button-radius);
+  padding: 12px var(--spacing-md);
+  border: 1px solid var(--color-line);
 }
 
+/* Pending needs a decision: the stronger UI border, and a 6px marker. */
 .request[data-status='pending'] {
-  border-color: var(--color-accent);
+  border-color: var(--color-control-border);
 }
 
 .request-who {
@@ -1120,27 +1033,24 @@ body[data-auth='out'] .gate-form {
 .request-who strong {
   display: block;
   font-weight: 600;
+  color: var(--color-text-strong);
 }
 
 #requests-dialog .request-meta {
   margin: 0;
-  font-size: 0.72rem;
-  color: var(--ink-faint);
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
 }
 
 .request-actions {
   display: flex;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
 }
 
 .request-actions .history-button {
-  padding: var(--spacing-xs) var(--spacing-sm);
-  font-size: 0.78rem;
-}
-
-.request-actions .approve {
-  background: var(--color-accent);
-  color: var(--color-on-accent);
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 0.8125rem;
 }
 
 #requests-dialog .requests-empty {
@@ -1150,5 +1060,15 @@ body[data-auth='out'] .gate-form {
 @media (max-width: 460px) {
   .request {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Motion is decoration here: drop all of it, loops and transitions alike. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }
