@@ -3,13 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="theme-color" content="#080808" />
     <!-- sqrDAO's own favicon set and manifest, copied from the sqrdao.com
          landing so every property shows the same mark in the tab. The icons
          are opaque (black wordmark on white), so they stay legible in light
          and dark browser chrome alike. The manifest is the one thing retuned
          for this surface: sqrdao.com declares a white theme, and this app is
-         dark-first, so it takes the system's #0A0A0A canvas instead. -->
+         dark-first, so it takes the system's #080808 canvas instead. -->
     <link rel="icon" href="/favicon/favicon-32x32.png" sizes="32x32" type="image/png" />
     <link rel="icon" href="/favicon/favicon-16x16.png" sizes="16x16" type="image/png" />
     <link rel="icon" href="/favicon/favicon.ico" sizes="any" />
@@ -17,11 +17,10 @@
     <link rel="manifest" href="/favicon/site.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!-- The system's three faces: Instrument Sans for everything typographic,
-         IBM Plex Mono for uppercase labels and metadata, JetBrains Mono for
-         actual code — here, the diagnostics readout. -->
+    <!-- sqrDES v2: Inter for everything, loaded as the variable font so 600
+         is a real weight; JetBrains Mono only for the diagnostics readout. -->
     <link
-      href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=IBM+Plex+Mono:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=JetBrains+Mono:wght@400&display=swap"
       rel="stylesheet"
     />
     <title>live-translate — memory host</title>
