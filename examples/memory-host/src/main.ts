@@ -1,16 +1,16 @@
+import './fonts.css'
 import './style.css'
 
-import {
-  DEFAULT_DEVICE_STORAGE_KEY,
+// Types only: the engine itself loads after sign-in (see `translator.ts`).
+import type {
+  CaptureDiagnostics,
+  LangTag,
+  LanguagePack,
+  LatencyReport,
   LiveTranslateEngine,
-  createWebRtcChannel,
-  type CaptureDiagnostics,
-  type LangTag,
-  type LanguagePack,
-  type LatencyReport,
-  type MintToken,
-  type RealtimeChannel,
-  type RealtimeChannelInput,
+  MintToken,
+  RealtimeChannel,
+  RealtimeChannelInput,
 } from '@sqrdao/live-translate'
 import { enVi } from '@sqrdao/live-translate/lang/en-vi'
 import { enZh } from '@sqrdao/live-translate/lang/en-zh'
@@ -40,6 +40,7 @@ import {
 import { MemorySink, type StoredUtterance } from './memory-sink'
 import { bindThemeToggle } from './theme'
 import { createMintToken } from './token-client'
+import type * as Translator from './translator'
 import { TranscriptHistory, TranscriptArchive, TRANSCRIPT_PREFIX, TRANSCRIPT_DELETE_PREFIX, transcriptText, type TranscriptRecorder, type TranscriptSession } from './transcript-history'
 
 /** The pairs the token endpoint accepts, by the id sent as `pair`. */
@@ -249,7 +250,8 @@ const freshWire = (): Wire => ({ sockets: 0, frames: 0, closes: 0, lastClose: ''
 let wire = freshWire()
 
 function createChannel(input: RealtimeChannelInput): RealtimeChannel {
-  const inner = createWebRtcChannel(input)
+  // Only an engine calls this, and an engine exists only once it has loaded.
+  const inner = translator!.createWebRtcChannel(input)
   const run = wire
   run.sockets += 1
   // The manager assigns the handlers after this returns, so the counting
@@ -338,8 +340,9 @@ function paint(force = false): void {
 
 /** What the engine will actually open when the picker is left on default. */
 function rememberedDevice(): string {
+  if (!translator) return ''
   try {
-    return window.localStorage.getItem(DEFAULT_DEVICE_STORAGE_KEY) ?? ''
+    return window.localStorage.getItem(translator.DEFAULT_DEVICE_STORAGE_KEY) ?? ''
   } catch {
     return ''
   }
@@ -371,7 +374,36 @@ async function refreshDevices(): Promise<void> {
   if (chosen) deviceSel.value = chosen
 }
 
-void refreshDevices()
+/**
+ * The engine module, once loaded. It is fetched when someone is let in, not
+ * with the page: the gate is all most first visits see, and it should paint
+ * without waiting for code it does not run.
+ */
+let translator: typeof Translator | null = null
+let loadingTranslator: Promise<void> | null = null
+
+function loadTranslator(): void {
+  if (translator || loadingTranslator) return
+  micBtn.disabled = true
+  loadingTranslator = import('./translator')
+    .then(
+      (module) => {
+        translator = module
+        // Reads the engine's remembered device, so it waits for the engine.
+        void refreshDevices()
+      },
+      (error: unknown) => {
+        // A failed chunk (a deploy replaced it, the network dropped): the mic
+        // stays enabled, and tapping it tries the download again.
+        console.error(error)
+        renderStatus('unavailable')
+      },
+    )
+    .finally(() => {
+      loadingTranslator = null
+      micBtn.disabled = false
+    })
+}
 
 // --- engine ------------------------------------------------------------------
 bindThemeToggle($<HTMLButtonElement>('#theme-toggle'), () => window.localStorage)
@@ -539,7 +571,7 @@ function stop(): Promise<void> {
 }
 
 function start(): void {
-  if (running || stoppingRun) return
+  if (running || stoppingRun || !translator) return
   // Each run builds a fresh engine, so utterance ids restart at `u0` and
   // `renderUtterance` would find the previous run's elements by id and
   // overwrite them where they sit — new captions scattered among stale ones at
@@ -570,7 +602,7 @@ function start(): void {
     },
     onStatus: renderStatus,
   })
-  engine = new LiveTranslateEngine({
+  engine = new translator.LiveTranslateEngine({
     languages: PACKS[pairId]!,
     allowSourceOnly: true,
     partialSegmentIntervalMs: 100,
@@ -619,8 +651,13 @@ function start(): void {
     })
 }
 
+// The engine must be loaded before the tap: `start` unlocks audio inside the
+// tap itself, and waiting for a download there would lose the gesture on iOS.
+// So the mic stays disabled until sign-in loads it (`loadTranslator`).
+micBtn.disabled = true
 micBtn.addEventListener('click', () => {
   if (running) void stop()
+  else if (!translator) loadTranslator()
   else start()
 })
 
@@ -804,6 +841,7 @@ function showAuth(state: AuthState): void {
     requestsOpenBtn.hidden = !state.admin
     accountEl.hidden = false
     if (state.admin) void refreshRequests()
+    loadTranslator()
     return
   }
   if (requestsDialog.open) requestsDialog.close()

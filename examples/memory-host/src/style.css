@@ -516,8 +516,10 @@ body:not([data-auth='in']) .skip {
 
 /* ── sign-in gate ───────────────────────────────────────────────────────────
    The stage is shown only once the server says who is signed in; until then
-   the page is either this gate or blank (`pending`), never a working-looking
-   app whose mic would only fail at mint. */
+   the page is this gate, never a working-looking app whose mic would only fail
+   at mint. While sign-in state is `pending` only the logo and title show: the
+   rest keeps its place, invisible, so a signed-out visitor's buttons appear
+   without moving anything. */
 body:not([data-auth='in']) .stage {
   display: none;
 }
@@ -532,11 +534,17 @@ body:not([data-auth='in']) .stage {
   align-items: center;
   justify-content: center;
   text-align: center;
-  animation: fadeIn 0.6s var(--component-motion-ease) both;
+  /* No fade-in: it starts at opacity 0, and Chrome counts no first or largest
+     contentful paint for a compositor-only fade, so the gate's first frame
+     went unreported until the sign-in state changed the page again. */
 }
 
-body:not([data-auth='in']):not([data-auth='pending']) .gate {
+body:not([data-auth='in']) .gate {
   display: flex;
+}
+
+body[data-auth='pending'] .gate > :not(.logo, .wordmark) {
+  visibility: hidden;
 }
 
 .gate .wordmark {
@@ -573,8 +581,9 @@ body:not([data-auth='in']):not([data-auth='pending']) .gate {
   text-align: left;
 }
 
-/* Only while signed out: every other gate state already has an account. */
-body[data-auth='out'] .gate-form {
+/* Only while signed out (or not yet known, so it holds its place): every
+   other gate state already has an account. */
+body:is([data-auth='out'], [data-auth='pending']) .gate-form {
   display: flex;
 }
 

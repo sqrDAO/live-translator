@@ -1,5 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm --prefix examples/memory-host ci && npm --prefix examples/memory-host run build",
-  "outputDirectory": "examples/memory-host/dist"
+  "outputDirectory": "examples/memory-host/dist",
+  "headers": [
+    {
+      "source": "/fonts/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    }
+  ]
 }
