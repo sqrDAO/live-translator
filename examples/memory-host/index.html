@@ -15,14 +15,11 @@
     <link rel="icon" href="/favicon/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/favicon/apple-touch-icon.png" sizes="180x180" />
     <link rel="manifest" href="/favicon/site.webmanifest" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!-- sqrDES v2: Inter for everything, loaded as the variable font so 600
-         is a real weight; JetBrains Mono only for the diagnostics readout. -->
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=JetBrains+Mono:wght@400&display=swap"
-      rel="stylesheet"
-    />
+    <!-- sqrDES v2: Inter for everything, self-hosted as one variable file so
+         600 is a real weight (src/fonts.css declares it). Preloaded: the gate's
+         title and text use it, and otherwise the request would wait for the
+         stylesheet. `crossorigin` is required for fonts, even same-origin. -->
+    <link rel="preload" href="/fonts/InterVariable-4.1-latin-vi.woff2" as="font" type="font/woff2" crossorigin />
     <title>live-translate — memory host</title>
     <!-- Theme before first paint, so a light visitor never sees a dark flash.
          Same rule as src/theme.ts: a stored choice, else the OS setting. -->
@@ -50,7 +47,10 @@
     <a class="skip" href="#feed">Skip to transcript</a>
     <!-- Gate and stage each hold a <main>; main.ts keeps exactly one of them
          unhidden, so the page always has one main landmark. -->
-    <main class="gate" id="gate" aria-labelledby="gate-title" hidden>
+    <!-- Not `hidden`: while sign-in state is pending the gate paints its logo
+         and title at once, so a first visit is not a blank canvas until the
+         script runs and Firebase answers. -->
+    <main class="gate" id="gate" aria-labelledby="gate-title">
       <img class="logo logo-dark" src="/brand/sqrdao-hor-white.svg" alt="sqrDAO" width="3930" height="670" />
       <img class="logo logo-light" src="/brand/sqrdao-hor-black.svg" alt="sqrDAO" width="858" height="146" />
       <h1 class="wordmark" id="gate-title"><span lang="vi">Phiên&nbsp;dịch</span> <em>live</em></h1>

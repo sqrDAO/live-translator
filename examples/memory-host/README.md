@@ -122,6 +122,8 @@ and no saved sessions are automatically evicted.
 - [`src/memory-sink.ts`](./src/memory-sink.ts) — the whole host contract, implemented in ~50 lines. `authorityValid()` / `adoptRenewal()` are where a real host consults a lease.
 - [`server.ts`](./server.ts) — the token endpoint: key in, token out, never the key, and only for a signed-in, approved caller.
 - [`src/main.ts`](./src/main.ts) — constructing the engine, the `mintToken` hook, rendering.
+- [`src/translator.ts`](./src/translator.ts) — the engine, loaded only once someone is approved, so the sign-in gate paints without it. A host with no gate can import the engine directly.
+- [`src/fonts.css`](./src/fonts.css) — Inter, self-hosted from the official release (no Google Fonts). [`scripts/subset-inter.py`](./scripts/subset-inter.py) rebuilds the file.
 
 ## Test it, with no key
 
