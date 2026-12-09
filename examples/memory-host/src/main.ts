@@ -1,6 +1,10 @@
 import './fonts.css'
 import './style.css'
 
+// `command` / `commandfor` open and close the dialogs (Baseline since
+// 2025-12). Older browsers get the polyfill, loaded only when it is missing.
+if (!('commandForElement' in HTMLButtonElement.prototype)) void import('invokers-polyfill')
+
 // Types only: the engine itself loads after sign-in (see `translator.ts`).
 import type {
   CaptureDiagnostics,
@@ -103,6 +107,11 @@ const $ = <T extends HTMLElement>(sel: string): T => {
   if (!el) throw new Error(`missing element: ${sel}`)
   return el
 }
+/** A fresh copy of a `<template>`'s single root element. */
+const cloneTemplate = <T extends HTMLElement>(sel: string): T =>
+  $<HTMLTemplateElement>(sel).content.firstElementChild!.cloneNode(true) as T
+/** The action an invoker button asked for: `show-modal`, `close`, ... */
+const commandOf = (event: Event): string | undefined => (event as Event & { command?: string }).command
 const feed = $('#feed')
 const empty = $('#empty')
 const announcer = $('#announcer')
@@ -176,15 +185,13 @@ function announce(u: StoredUtterance, target: string): void {
 const FOLLOWING_PX = 48
 
 function renderUtterance(u: StoredUtterance): void {
-  empty.classList.add('hidden')
+  empty.hidden = true
   // Read before the DOM changes: prepending a card moves the scroll offset.
   const following = feed.scrollTop <= FOLLOWING_PX
   let el = document.getElementById(`utt-${u.utteranceId}`)
   if (!el) {
-    el = document.createElement('article')
+    el = cloneTemplate('#utt-template')
     el.id = `utt-${u.utteranceId}`
-    el.className = 'utt'
-    el.innerHTML = '<div class="tag"></div><p class="original"></p><p class="translated"></p>'
     feed.prepend(el)
   }
   el.dataset.lang = u.sourceLang
@@ -415,6 +422,7 @@ const dialog = $<HTMLDialogElement>('#history-dialog')
 const sessionSel = $<HTMLSelectElement>('#history-session')
 const downloadBtn = $<HTMLButtonElement>('#history-download')
 const deleteBtn = $<HTMLButtonElement>('#history-delete')
+const deleteDialog = $<HTMLDialogElement>('#delete-dialog')
 let storedSessions: TranscriptSession[] = []
 let historySessions: TranscriptSession[] = []
 let storageOperationFailed = false
@@ -480,20 +488,13 @@ function updateLiveHistory(run: TranscriptRecorder): void {
   if (sessionSel.value === run.session.id) renderHistory()
 }
 
-$('#history-open').addEventListener('click', () => {
+// The History button opens the dialog by itself (`command="show-modal"`); the
+// `command` event fires on the dialog just before it shows, so the list is
+// current when it appears.
+dialog.addEventListener('command', (event) => {
+  if (commandOf(event) !== 'show-modal') return
   archive.flush()
   refreshHistory()
-  if (typeof dialog.showModal === 'function') dialog.showModal()
-  else { dialog.setAttribute('open', ''); $('#history-close').focus() }
-})
-function closeHistory(): void {
-  if (typeof dialog.close === 'function') dialog.close()
-  else dialog.removeAttribute('open')
-  $('#history-open').focus()
-}
-$('#history-close').addEventListener('click', closeHistory)
-dialog.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && typeof dialog.close !== 'function') closeHistory()
 })
 sessionSel.addEventListener('change', renderHistory)
 downloadBtn.addEventListener('click', () => {
@@ -506,10 +507,13 @@ downloadBtn.addEventListener('click', () => {
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 })
-deleteBtn.addEventListener('click', () => {
+// "Delete session" opens the confirm dialog; only its Delete button, which
+// closes it with `returnValue` "delete", deletes. Esc and Cancel leave it ''.
+deleteDialog.addEventListener('close', () => {
+  const confirmed = deleteDialog.returnValue === 'delete'
+  deleteDialog.returnValue = ''
   const session = selectedSession()
-  if (!session || ((running || stoppingRun) && session.id === recorder?.session.id)) return
-  if (!window.confirm('Delete this saved transcript? This cannot be undone.')) return
+  if (!confirmed || !session || ((running || stoppingRun) && session.id === recorder?.session.id)) return
   try {
     transcripts.delete(session.id)
     archive.discard(session.id)
@@ -519,6 +523,9 @@ deleteBtn.addEventListener('click', () => {
     storageOperationFailed = true
     renderStorageStatus()
   }
+  // Focus went back to Delete; with the last session gone that button is
+  // disabled, and a disabled button drops focus to the page.
+  if (deleteBtn.disabled) $('#history-close').focus()
 })
 let storageRefreshTimer: ReturnType<typeof setTimeout> | undefined
 window.addEventListener('storage', (event) => {
@@ -579,7 +586,7 @@ function start(): void {
   // the sink; the DOM is the host's to clear. Keep `empty`: it is a child of
   // the feed, not a sibling.
   feed.replaceChildren(empty)
-  empty.classList.remove('hidden')
+  empty.hidden = false
   announcer.replaceChildren()
   announcements.reset()
 
@@ -1059,21 +1066,18 @@ function renderRequests(): void {
   const ordered = [...requests].sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'))
   if (!ordered.length) {
     const li = document.createElement('li')
-    li.innerHTML = '<p class="requests-empty">No requests yet.</p>'
+    const p = document.createElement('p')
+    p.className = 'requests-empty'
+    p.textContent = 'No requests yet.'
+    li.append(p)
     requestsList.replaceChildren(li)
     return
   }
   requestsList.replaceChildren(
     ...ordered.map((r) => {
-      const li = document.createElement('li')
-      li.className = 'request'
+      const li = cloneTemplate<HTMLLIElement>('#request-template')
       li.dataset.status = r.status
       li.dataset.uid = r.uid
-      li.innerHTML =
-        '<div class="request-who"><strong></strong><p class="request-meta"></p></div>' +
-        '<div class="request-actions">' +
-        '<button type="button" class="history-button approve" data-decide="approved">Approve</button>' +
-        '<button type="button" class="history-button" data-decide="denied">Deny</button></div>'
       li.querySelector('strong')!.textContent = r.name ? `${r.name} · ${r.email ?? r.uid}` : (r.email ?? r.uid)
       const decided = r.decidedBy ? ` · ${r.decidedBy}, ${when(r.decidedAt)}` : ''
       setText(li.querySelector<HTMLElement>('.request-meta')!, `${STATUS_TEXT[r.status]} · asked ${when(r.requestedAt)}${decided}`)
@@ -1096,11 +1100,9 @@ async function refreshRequests(): Promise<void> {
   }
 }
 
-requestsOpenBtn.addEventListener('click', () => {
-  requestsDialog.showModal()
-  void refreshRequests()
+requestsDialog.addEventListener('command', (event) => {
+  if (commandOf(event) === 'show-modal') void refreshRequests()
 })
-$('#requests-close').addEventListener('click', () => requestsDialog.close())
 
 requestsList.addEventListener('click', (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-decide]')
@@ -1118,6 +1120,9 @@ requestsList.addEventListener('click', (event) => {
 
 watchAuth(showAuth, showAuthError).then(resumeSignInLink, (error: unknown) => {
   document.body.dataset.auth = 'out'
+  // The gate starts `hidden`, and that attribute now always wins: show it here
+  // too, or a failed auth start-up leaves a blank page.
+  gateEl.hidden = false
   signInBtn.hidden = true
   showAuthError(error)
 })

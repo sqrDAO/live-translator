@@ -12,25 +12,29 @@
 @import './tokens/sqrdao.css';
 
 :root {
-  /* Native parts (scrollbars, option lists, form chrome) follow the theme.
-     theme.ts and the inline script in index.html move it with `data-theme`. */
+  /* Native parts (scrollbars, option lists, form chrome) and `light-dark()`
+     follow the theme. theme.ts and the inline script in index.html move it
+     with `data-theme`, the selector the vendored sqrDES tokens key on. */
   color-scheme: dark;
+
+  &[data-theme='light'] {
+    color-scheme: light;
+  }
 
   /* Status colours. Semantic 700 shades are fills, but on the dark canvas
      error 700 is 2.2:1, under the 3:1 a status dot needs, so dark mode takes
      the 300 text shades and light mode the light text shades (all 3:1+). */
-  --ok: var(--color-semantic-success-text-dark);
-  --warn: var(--color-semantic-warning-text-dark);
-  --err: var(--color-semantic-error-text-dark);
+  --ok: light-dark(var(--color-semantic-success-text-light), var(--color-semantic-success-text-dark));
+  --warn: light-dark(var(--color-semantic-warning-text-light), var(--color-semantic-warning-text-dark));
+  --err: light-dark(var(--color-semantic-error-text-light), var(--color-semantic-error-text-dark));
   /* Recording fill: error 700 carries white ink at 9:1 in both themes. */
   --rec-fill: var(--color-semantic-error);
 }
 
-[data-theme='light'] {
-  color-scheme: light;
-  --ok: var(--color-semantic-success-text-light);
-  --warn: var(--color-semantic-warning-text-light);
-  --err: var(--color-semantic-error-text-light);
+/* One rule for the `hidden` attribute, so it wins over any class that sets
+   `display` (the gate's buttons, the feed, the account line). */
+[hidden]:not([hidden='until-found']) {
+  display: none !important;
 }
 
 * {
@@ -71,8 +75,8 @@ select {
 /* Guideline: the skip link is the first focusable element on the page. */
 .skip {
   position: absolute;
-  left: var(--spacing-md);
-  top: var(--spacing-md);
+  inset-inline-start: var(--spacing-md);
+  inset-block-start: var(--spacing-md);
   z-index: 1300;
   transform: translateY(-200%);
   background: var(--component-button-background);
@@ -128,27 +132,12 @@ body:not([data-auth='in']) .skip {
   outline-offset: 2px;
 }
 
-/* The feed is the only thing on the page that scrolls: a thin square thumb
-   in the line colour, no track. */
+/* The feed is the only thing on the page that scrolls: the standard
+   properties, no track, and a thumb in the control border colour, which
+   clears the 3:1 a scroll position needs against the canvas (the line colour
+   was about 1.7:1). Browsers without `scrollbar-color` keep their own. */
 .feed {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-line) transparent;
-}
-
-.feed::-webkit-scrollbar {
-  width: 7px;
-}
-
-.feed::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.feed::-webkit-scrollbar-thumb {
-  background: var(--color-line);
-}
-
-.feed::-webkit-scrollbar-thumb:hover {
-  background: var(--color-control-border);
+  scrollbar-color: var(--color-control-border) transparent;
 }
 
 /* Full bleed with the website's gutter, as on sqrdao.com. */
@@ -198,12 +187,14 @@ body:not([data-auth='in']) .skip {
   display: none;
 }
 
-[data-theme='light'] .logo-dark {
-  display: none;
-}
+[data-theme='light'] {
+  & .logo-dark {
+    display: none;
+  }
 
-[data-theme='light'] .logo-light {
-  display: block;
+  & .logo-light {
+    display: block;
+  }
 }
 
 /* Tight and large, not heavy: the website's subheading. */
@@ -291,7 +282,7 @@ body:not([data-auth='in']) .skip {
 }
 
 .pair {
-  padding-right: 28px;
+  padding-inline-end: 28px;
 }
 
 .pair:hover,
@@ -323,7 +314,10 @@ body:not([data-auth='in']) .skip {
 
 .status[data-state='connecting'] .dot {
   background: var(--color-text-strong);
-  animation: blink 1.2s steps(2, jump-none) infinite;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: blink 1.2s steps(2, jump-none) infinite;
+  }
 }
 
 .status[data-state='open'] .dot {
@@ -366,7 +360,10 @@ body:not([data-auth='in']) .skip {
 .empty {
   margin: auto;
   text-align: center;
-  animation: fadeIn 0.6s var(--component-motion-ease) both;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: fadeIn 0.6s var(--component-motion-ease) both;
+  }
 }
 
 .empty-vi {
@@ -395,7 +392,10 @@ body:not([data-auth='in']) .skip {
   border: var(--component-card-border);
   border-radius: var(--component-card-radius);
   padding: var(--component-card-padding);
-  animation: fadeIn 0.4s var(--component-motion-ease) both;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: fadeIn 0.4s var(--component-motion-ease) both;
+  }
 }
 
 /* Older captions step back so the newest (first) one carries the room. */
@@ -452,7 +452,10 @@ body:not([data-auth='in']) .skip {
 .utt:not(.final) .translated::after {
   content: '▏';
   color: var(--color-text-secondary);
-  animation: blink 0.8s steps(2, jump-none) infinite;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: blink 0.8s steps(2, jump-none) infinite;
+  }
 }
 
 /* ── bottom deck ────────────────────────────────────────────────────────── */
@@ -568,17 +571,13 @@ body[data-auth='pending'] .gate > :not(.logo, .wordmark) {
   margin-top: var(--spacing-lg);
 }
 
-.gate-actions [hidden] {
-  display: none;
-}
-
 .gate-form {
   display: none;
   width: min(340px, 100%);
   flex-direction: column;
   align-items: stretch;
   gap: var(--spacing-xs);
-  text-align: left;
+  text-align: start;
 }
 
 /* Only while signed out (or not yet known, so it holds its place): every
@@ -704,17 +703,17 @@ body:is([data-auth='out'], [data-auth='pending']) .gate-form {
   display: none;
 }
 
-.gate-status {
-  border-left-color: var(--color-line);
-}
-
 .gate-error {
   margin-top: var(--spacing-md);
   font-size: 0.875rem;
   color: var(--color-text-primary);
-  border-left: 2px solid var(--warn);
-  padding-left: 12px;
-  text-align: left;
+  border-inline-start: 2px solid var(--warn);
+  padding-inline-start: 12px;
+  text-align: start;
+
+  &.gate-status {
+    border-inline-start-color: var(--color-line);
+  }
 }
 
 .controls {
@@ -824,7 +823,7 @@ body:is([data-auth='out'], [data-auth='pending']) .gate-form {
   color: var(--color-text-strong);
 }
 
-@media (max-width: 460px) {
+@media (width <= 460px) {
   /* No room for the controls beside the title: History and the theme toggle
      share a row, the pair and the status sit under them at the same width. */
   .meta {
@@ -838,7 +837,7 @@ body:is([data-auth='out'], [data-auth='pending']) .gate-form {
   }
 
   .top .history-button {
-    text-align: left;
+    text-align: start;
   }
 
   .controls {
@@ -886,10 +885,6 @@ body:is([data-auth='out'], [data-auth='pending']) .gate-form {
   }
 }
 
-.hidden {
-  display: none !important;
-}
-
 /* ── dialogs ────────────────────────────────────────────────────────────────
    History and requests: a square card over a dimmed page. Flat; the backdrop
    is what lifts it. */
@@ -904,26 +899,50 @@ body:is([data-auth='out'], [data-auth='pending']) .gate-form {
   border-radius: var(--component-card-radius);
   color: var(--component-card-color);
   overflow: auto;
-  animation: fadeIn 0.4s var(--component-motion-ease) both;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: fadeIn 0.4s var(--component-motion-ease) both;
+  }
 }
 
-#history-dialog::backdrop,
-#requests-dialog::backdrop {
+/* Scrolling inside a modal, or over its backdrop, never scrolls the page. */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
   background: color-mix(in srgb, var(--color-black) 70%, transparent);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
-/* Also usable as a non-modal panel on browsers without native dialog support. */
-#history-dialog:not([open]),
-#requests-dialog:not([open]) {
-  display: none;
-}
+/* Delete confirmation: the same card, narrower, over the history dialog. */
+.confirm-dialog {
+  margin: auto;
+  width: min(420px, calc(100vw - 2 * var(--spacing-md)));
+  padding: var(--spacing-lg);
+  background: var(--component-card-background);
+  border: var(--component-card-border);
+  border-radius: var(--component-card-radius);
+  color: var(--component-card-color);
 
-#history-dialog[open],
-#requests-dialog[open] {
-  position: fixed;
-  inset: 0;
-  height: fit-content;
-  z-index: 1300;
+  & h2 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    color: var(--color-text-strong);
+    margin-bottom: var(--spacing-sm);
+  }
+
+  & p {
+    font-size: 0.875rem;
+    color: var(--color-text-secondary);
+    margin-bottom: var(--spacing-lg);
+  }
+
+  & .history-actions {
+    justify-content: flex-end;
+    margin-bottom: 0;
+  }
 }
 
 .history-heading {
@@ -961,8 +980,8 @@ body:is([data-auth='out'], [data-auth='pending']) .gate-form {
 
 #history-dialog #history-error {
   color: var(--color-text-primary);
-  border-left: 2px solid var(--warn);
-  padding-left: 12px;
+  border-inline-start: 2px solid var(--warn);
+  padding-inline-start: 12px;
 }
 
 #history-session {
@@ -1036,13 +1055,17 @@ body:is([data-auth='out'], [data-auth='pending']) .gate-form {
 }
 
 /* Destructive: error outline and text, pushed to the far end of the row. */
-#history-delete {
-  margin-left: auto;
+#history-delete,
+#delete-confirm {
   border-color: var(--err);
   color: var(--err);
 }
 
-#history-delete:hover:not(:disabled) {
+#history-delete {
+  margin-inline-start: auto;
+}
+
+:is(#history-delete, #delete-confirm):hover:not(:disabled) {
   background: var(--rec-fill);
   border-color: var(--rec-fill);
   color: var(--color-white);
@@ -1102,6 +1125,10 @@ body:is([data-auth='out'], [data-auth='pending']) .gate-form {
   gap: var(--spacing-xs) var(--spacing-md);
   padding: 12px var(--spacing-md);
   border: 1px solid var(--color-line);
+
+  @media (width <= 460px) {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Pending needs a decision: the stronger UI border, and a 6px marker. */
@@ -1140,20 +1167,4 @@ body:is([data-auth='out'], [data-auth='pending']) .gate-form {
 
 #requests-dialog .requests-empty {
   text-align: center;
-}
-
-@media (max-width: 460px) {
-  .request {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Motion is decoration here: drop all of it, loops and transitions alike. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-  }
 }

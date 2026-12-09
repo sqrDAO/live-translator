@@ -129,7 +129,9 @@
           <h1 class="wordmark"><span lang="vi">Phiên&nbsp;dịch</span> <em>live</em></h1>
         </div>
         <div class="meta">
-          <button type="button" class="history-button" id="history-open">History</button>
+          <!-- Invoker commands open the dialogs with no click handler; main.ts
+               refreshes the content on the dialog's `command` event. -->
+          <button type="button" class="history-button" id="history-open" commandfor="history-dialog" command="show-modal">History</button>
           <!-- Cycles system → light/dark → system. Icon-only, so theme.ts
                keeps its label naming the setting and the next step; the icon
                shows the setting (half disc = follow the system). -->
@@ -191,7 +193,7 @@
         <p class="account" id="account" hidden>
           <span id="account-email"></span>
           <!-- Admins only: the pending count rides in the label. -->
-          <button type="button" class="link-button" id="requests-open" hidden>Requests</button>
+          <button type="button" class="link-button" id="requests-open" commandfor="requests-dialog" command="show-modal" hidden>Requests</button>
           <button type="button" class="link-button" id="signout">Sign out</button>
         </p>
         <div class="controls">
@@ -215,10 +217,13 @@
         </div>
       </footer>
     </div>
-    <dialog id="history-dialog" role="dialog" aria-labelledby="history-title">
+    <!-- Native modals: the browser makes the page inert, keeps focus inside,
+         closes on Esc and returns focus to the opener. `closedby="any"` adds
+         click-outside dismissal where supported (Esc works everywhere). -->
+    <dialog id="history-dialog" aria-labelledby="history-title" closedby="any">
       <div class="history-heading">
         <h2 id="history-title">Translation history</h2>
-        <button type="button" class="history-button" id="history-close">Close</button>
+        <button type="button" class="history-button" id="history-close" commandfor="history-dialog" command="close">Close</button>
       </div>
       <p>Saved on this device and browser. Clearing browser data removes history.</p>
       <p id="history-error" role="alert" hidden></p>
@@ -226,19 +231,44 @@
       <select id="history-session"></select>
       <div class="history-actions">
         <button type="button" class="history-button" id="history-download">Download transcript</button>
-        <button type="button" class="history-button" id="history-delete">Delete session</button>
+        <button type="button" class="history-button" id="history-delete" commandfor="delete-dialog" command="show-modal">Delete session</button>
       </div>
       <pre id="history-transcript"></pre>
     </dialog>
-    <dialog id="requests-dialog" role="dialog" aria-labelledby="requests-title">
+    <!-- Asked over the history dialog, in the page's own type and words, where
+         `window.confirm` blocked the page with the browser's. Cancel is the
+         safe action, so it takes focus; Esc also cancels. main.ts deletes only
+         when the dialog closes with `returnValue` "delete". -->
+    <dialog id="delete-dialog" class="confirm-dialog" aria-labelledby="delete-title" aria-describedby="delete-desc">
+      <h2 id="delete-title">Delete this session?</h2>
+      <p id="delete-desc">The saved transcript is removed from this browser. This cannot be undone.</p>
+      <form method="dialog" class="history-actions">
+        <button type="submit" class="history-button" value="cancel" autofocus>Cancel</button>
+        <button type="submit" class="history-button" id="delete-confirm" value="delete">Delete session</button>
+      </form>
+    </dialog>
+    <dialog id="requests-dialog" aria-labelledby="requests-title" closedby="any">
       <div class="history-heading">
         <h2 id="requests-title">Access requests</h2>
-        <button type="button" class="history-button" id="requests-close">Close</button>
+        <button type="button" class="history-button" id="requests-close" commandfor="requests-dialog" command="close">Close</button>
       </div>
       <p>Approve someone and they can start translating at once; deny them and they cannot ask again.</p>
       <p id="requests-error" role="alert" hidden></p>
       <ul class="requests-list" id="requests-list"></ul>
     </dialog>
+    <!-- Rows cloned per caption and per access request; main.ts fills the text. -->
+    <template id="utt-template">
+      <article class="utt"><div class="tag"></div><p class="original"></p><p class="translated"></p></article>
+    </template>
+    <template id="request-template">
+      <li class="request">
+        <div class="request-who"><strong></strong><p class="request-meta"></p></div>
+        <div class="request-actions">
+          <button type="button" class="history-button approve" data-decide="approved">Approve</button>
+          <button type="button" class="history-button" data-decide="denied">Deny</button>
+        </div>
+      </li>
+    </template>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
