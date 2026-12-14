@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { replay } from './support/replay'
@@ -53,5 +56,25 @@ describe('frame replay from authored fixtures', () => {
     // Five attempts, no more: one initial pair + five vi reconnect sockets.
     const { socketCount } = await replay('setup-frame-close.jsonl')
     expect(socketCount).toBeLessThanOrEqual(2 + 5)
+  })
+
+  it('documents every fixture scenario in README.md and replays every *.jsonl file', () => {
+    const fixturesDir = fileURLToPath(new URL('./fixtures/live-frames', import.meta.url))
+    const files = readdirSync(fixturesDir)
+      .filter((f) => f.endsWith('.jsonl'))
+      .sort()
+    const readme = readFileSync(join(fixturesDir, 'README.md'), 'utf8')
+    const tableSection = readme.split('## The scenarios')[1] ?? ''
+    const documented = [...tableSection.matchAll(/^\|\s*`([^`]+\.jsonl)`\s*\|/gm)]
+      .map((m) => m[1]!)
+      .sort()
+    const thisTestSrc = readFileSync(fileURLToPath(import.meta.url), 'utf8')
+    const replayed = [...thisTestSrc.matchAll(/replay\(['"]([^'"]+\.jsonl)['"]\)/g)]
+      .map((m) => m[1]!)
+      .sort()
+
+    expect(files.length).toBeGreaterThan(0)
+    expect(documented).toEqual(files)
+    expect(replayed).toEqual(files)
   })
 })
