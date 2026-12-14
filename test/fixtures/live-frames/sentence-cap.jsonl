@@ -1,5 +1,5 @@
 # A conversation that never leaves a 1.5 s gap is capped at three sentences.
 # The fragment completing the third sentence retires the turn as final.
-{"atMs": 0, "target": "en", "frame": [{"type": "session.input_transcript.delta", "delta": "Câu một."}, {"type": "session.output_transcript.delta", "delta": "One."}]}
-{"atMs": 200, "target": "en", "frame": [{"type": "session.input_transcript.delta", "delta": " Câu hai."}, {"type": "session.output_transcript.delta", "delta": " Two."}]}
-{"atMs": 400, "target": "en", "frame": [{"type": "session.input_transcript.delta", "delta": " Câu ba."}, {"type": "session.output_transcript.delta", "delta": " Three."}]}
+{"atMs": 0, "target": "en", "frame": [{"type": "session.input_transcript.delta", "event_id": "event_sentence-cap_1", "delta": "Câu một."}, {"type": "session.output_transcript.delta", "event_id": "event_sentence-cap_2", "delta": "One."}]}
+{"atMs": 200, "target": "en", "frame": [{"type": "session.input_transcript.delta", "event_id": "event_sentence-cap_3", "delta": " Câu hai."}, {"type": "session.output_transcript.delta", "event_id": "event_sentence-cap_4", "delta": " Two."}]}
+{"atMs": 400, "target": "en", "frame": [{"type": "session.input_transcript.delta", "event_id": "event_sentence-cap_5", "delta": " Câu ba."}, {"type": "session.output_transcript.delta", "event_id": "event_sentence-cap_6", "delta": " Three."}]}

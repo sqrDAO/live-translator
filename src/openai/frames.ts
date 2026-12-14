@@ -6,21 +6,29 @@
  * Verify them per deployment.
  */
 
-export interface ParsedLiveMessage {
-  inputText?: string
-  outputText?: string
-  /**
-   * Never set by this parser: the translation protocol has no turn lifecycle.
-   * Kept because `transcript/coordinator.ts` honours it if a provider sends one.
-   */
-  turnComplete?: boolean
+/**
+ * One parsed data-channel event, by kind. Exactly one meaning per event, so a
+ * consumer `switch`es on `kind` and the compiler checks it covered them all.
+ *
+ * There is no turn-completion kind: the translation protocol has no turn
+ * lifecycle, and idle retirement (`transcript/coordinator.ts`) is the only turn
+ * boundary. The Gemini-era `turnComplete` flag was never set by this parser and
+ * was removed (issue #29) rather than kept as an untested branch.
+ */
+export type ParsedLiveMessage =
+  /** `session.input_transcript.delta`: new source-transcript text (non-empty). */
+  | { kind: 'input'; text: string }
+  /** `session.output_transcript.delta`: new translated text (non-empty). */
+  | { kind: 'output'; text: string }
   /** `session.created` / `session.updated`: the session exists. Carries no text. */
-  sessionReady?: boolean
-  /** An `error` event. Most are recoverable; the session stays open. */
-  error?: { code?: string; message: string }
+  | { kind: 'ready' }
   /** `session.closed`: the server finished the session. */
-  closed?: boolean
-}
+  | { kind: 'closed' }
+  /** An `error` event. Most are recoverable; the session stays open. */
+  | { kind: 'error'; error: { code?: string; message: string } }
+
+/** The kinds that carry transcript text. */
+export type TranscriptMessage = Extract<ParsedLiveMessage, { kind: 'input' | 'output' }>
 
 /**
  * Defensive parse of one data-channel event.
@@ -47,21 +55,25 @@ export async function parseLiveMessage(data: unknown): Promise<ParsedLiveMessage
     return null
   }
 
+  // `null`, a number or an array is valid JSON but not an event; reading
+  // `.type` off `null` threw inside the channel handler (found by the
+  // property test in `test/event-contract.test.ts`).
+  if (typeof payload !== 'object' || payload === null) return null
   const event = payload as { type?: unknown; delta?: unknown; error?: { code?: unknown; message?: unknown } }
   switch (event.type) {
     case 'session.input_transcript.delta':
-      return typeof event.delta === 'string' && event.delta ? { inputText: event.delta } : null
+      return typeof event.delta === 'string' && event.delta ? { kind: 'input', text: event.delta } : null
     case 'session.output_transcript.delta':
-      return typeof event.delta === 'string' && event.delta ? { outputText: event.delta } : null
+      return typeof event.delta === 'string' && event.delta ? { kind: 'output', text: event.delta } : null
     case 'session.created':
     case 'session.updated':
-      return { sessionReady: true }
+      return { kind: 'ready' }
     case 'session.closed':
-      return { closed: true }
+      return { kind: 'closed' }
     case 'error': {
       const message = typeof event.error?.message === 'string' ? event.error.message : 'realtime session error'
       const code = typeof event.error?.code === 'string' ? event.error.code : undefined
-      return { error: { message, ...(code ? { code } : {}) } }
+      return { kind: 'error', error: { message, ...(code ? { code } : {}) } }
     }
     default:
       // `session.output_audio.delta` lands here: the translated speech is

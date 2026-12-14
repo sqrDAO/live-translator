@@ -13,8 +13,11 @@
  * ONLY turn boundary in practice, and it must advance the cursors itself; the
  * previous quarantine (exit only via the next `turnComplete`) turned the first
  * ≥1.5 s pause into a permanent stall that discarded every later caption
- * (fix-caption-idle-turn-boundary). `turnComplete` handling is kept in case
- * the API reintroduces it.
+ * (fix-caption-idle-turn-boundary). The OpenAI translation protocol has no
+ * turn lifecycle either, so the `turnComplete` path that was kept "in case the
+ * API reintroduces it" was removed (issue #29): no parser ever set it, and an
+ * unexercised branch is not a safety net. If a provider grows a turn event,
+ * add it as a new `ParsedLiveMessage` kind with its own fixture.
  */
 
 import type { LangTag, LanguageDetector, LanguagePair } from '../lang/types.js'
@@ -26,10 +29,10 @@ import {
   type MergedUtterance,
 } from './merge.js'
 
+/** Transcript text for one target: source, translation, or both. */
 export interface TurnMessage {
   inputText?: string
   outputText?: string
-  turnComplete?: boolean
 }
 
 export type TurnPublication =
@@ -46,7 +49,6 @@ export type TurnPublication =
 export const SOURCE_TRANSLATION_GRACE_MS = 2_500
 
 interface TurnState {
-  completedTargets: Set<LangTag>
   lastUpdatedAt: number
   lastInputAt: number
   /** When this turn opened. `lastUpdatedAt` measures silence; this measures age. */
@@ -124,7 +126,7 @@ export class TargetTurnCoordinator {
   }
 
   accept(target: LangTag, message: TurnMessage, now: number): TurnPublication[] {
-    if (!message.inputText && !message.outputText && !message.turnComplete) return []
+    if (!message.inputText && !message.outputText) return []
 
     const publications: TurnPublication[] = []
     const previousIndex = this.cursor(target)
@@ -142,7 +144,6 @@ export class TargetTurnCoordinator {
     const turnIndex = this.cursor(target)
     const utteranceId = idFor(turnIndex)
     const state = this.turns.get(turnIndex) ?? {
-      completedTargets: new Set<LangTag>(),
       lastUpdatedAt: now,
       lastInputAt: now,
       startedAt: now,
@@ -156,20 +157,10 @@ export class TargetTurnCoordinator {
       targetLang: target,
       ...(message.inputText ? { originalText: message.inputText } : {}),
       ...(message.outputText ? { translatedText: message.outputText } : {}),
-      final: Boolean(message.turnComplete),
+      final: false,
       receivedAt: now,
     }
     const merged = this.merger.add(fragment)
-
-    if (message.turnComplete) {
-      state.completedTargets.add(target)
-      // The target's next frame is its next turn, even if its peer is slower.
-      this.targetTurns.set(target, turnIndex + 1)
-    }
-
-    if (state.completedTargets.size === this.pair.length) {
-      return [...publications, ...this.retire(turnIndex, 'final')]
-    }
 
     // The sentence cap fires on the fragment that *completes* the Nth sentence,
     // and publishes everything received up to that fragment. It does not split
@@ -228,7 +219,7 @@ export class TargetTurnCoordinator {
 
     this.merger.release(utteranceId)
     this.turns.delete(turnIndex)
-    // A retired turn is a turn boundary for BOTH targets, completed or not.
+    // A retired turn is a turn boundary for BOTH targets.
     //
     // This used to quarantine an uncompleted target instead (discard its
     // frames until its next `turnComplete`), so a delayed frame could not

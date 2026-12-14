@@ -16,7 +16,9 @@ export {
   PARTIAL_SEGMENT_INTERVAL_MS,
   SPEECH_RUN_GAP_MS,
   STATE_WRITE_INTERVAL_MS,
+  type EngineLifecycle,
   type EngineOptions,
+  type EnginePhase,
   type EngineStartOptions,
   type LatencyReport,
   type MicrophoneOptions,
@@ -72,7 +74,7 @@ export {
   buildLiveSessionConfig,
   type LiveSessionConfigInput,
 } from './openai/config.js'
-export { parseLiveMessage, type ParsedLiveMessage } from './openai/frames.js'
+export { parseLiveMessage, type ParsedLiveMessage, type TranscriptMessage } from './openai/frames.js'
 
 export {
   EVENTS_CHANNEL,
@@ -90,6 +92,7 @@ export {
   RECONNECT_MAX_ATTEMPTS,
   type LiveSessionManagerOptions,
   type SessionErrorInfo,
+  type SessionManagerPhase,
   type SocketCloseInfo,
 } from './session/live-session.js'
 

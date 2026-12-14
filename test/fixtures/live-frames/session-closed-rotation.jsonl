@@ -1,7 +1,7 @@
 # The server ends the vi session (`session.closed`): the manager rotates at
 # once, without spending the reconnect budget, and the replacement opens.
-{"atMs": 0, "target": "vi", "frame": {"type": "session.created", "session": {}}}
-{"atMs": 200, "target": "vi", "frame": {"type": "session.closed"}}
+{"atMs": 0, "target": "vi", "frame": {"type": "session.created", "event_id": "event_session-closed-rotation_1", "session": {"id": "sess_session-closed-rotation", "type": "translation", "model": "gpt-realtime-translate", "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}}}, "expires_at": 1786600000}}}
+{"atMs": 200, "target": "vi", "frame": {"type": "session.closed", "event_id": "event_session-closed-rotation_2"}}
 {"atMs": 300, "reopen": {"target": "vi"}}
-{"atMs": 1000, "target": "vi", "frame": [{"type": "session.input_transcript.delta", "delta": "Hello"}, {"type": "session.output_transcript.delta", "delta": "Xin chào"}]}
-{"atMs": 1100, "target": "en", "frame": {"type": "session.input_transcript.delta", "delta": "Hello"}}
+{"atMs": 1000, "target": "vi", "frame": [{"type": "session.input_transcript.delta", "event_id": "event_session-closed-rotation_3", "delta": "Hello"}, {"type": "session.output_transcript.delta", "event_id": "event_session-closed-rotation_4", "delta": "Xin chào"}]}
+{"atMs": 1100, "target": "en", "frame": {"type": "session.input_transcript.delta", "event_id": "event_session-closed-rotation_5", "delta": "Hello"}}
