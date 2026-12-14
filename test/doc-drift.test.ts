@@ -43,6 +43,12 @@ function parseHostCodeEnvVars(): string[] {
     for (const m of src.matchAll(/\benv\[['"]([A-Z][A-Z0-9_]+)['"]\]/g)) {
       vars.add(m[1]!)
     }
+    for (const m of src.matchAll(/(?:const|let|var)\s*\{([^}]+)\}\s*=\s*(?:process\.env|env)\b/g)) {
+      for (const entry of m[1]!.split(',')) {
+        const key = /^\s*([A-Z][A-Z0-9_]+)/.exec(entry)
+        if (key) vars.add(key[1]!)
+      }
+    }
     // api/_auth.ts lists public Firebase config env keys in a tuple array
     for (const m of src.matchAll(/['"](FIREBASE_[A-Z0-9_]+)['"]/g)) {
       if (m[1] !== 'FIREBASE_CERTS_URL') vars.add(m[1]!)
