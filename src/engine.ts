@@ -20,7 +20,7 @@ import { AudioCapture, type CaptureDiagnostics } from './audio/capture.js'
 import { CHUNK_MS, VAD_DEFAULTS } from './audio/pcm.js'
 import type { AudioFeed } from './audio/track-feed.js'
 import { TURN_SILENCE_MS } from './openai/config.js'
-import type { ParsedLiveMessage } from './openai/frames.js'
+import type { TranscriptMessage } from './openai/frames.js'
 import { assertLanguagePair, type LangTag, type LanguagePack } from './lang/types.js'
 import { LiveSessionManager, type SessionErrorInfo, type SocketCloseInfo } from './session/live-session.js'
 import type { CreateRealtimeChannel } from './session/webrtc.js'
@@ -32,7 +32,7 @@ import {
   type PublishableUtterance,
   type TokenGrant,
 } from './sink.js'
-import { TargetTurnCoordinator, type TurnPublication } from './transcript/coordinator.js'
+import { TargetTurnCoordinator, type TurnMessage, type TurnPublication } from './transcript/coordinator.js'
 import { LatencyTracker, type LatencySnapshot } from './transcript/latency.js'
 import type { MergedUtterance } from './transcript/merge.js'
 import { PublicationOutbox } from './transcript/outbox.js'
@@ -216,6 +216,41 @@ export interface EngineOptions<G extends TokenGrant = TokenGrant> {
   onSessionError?: (info: SessionErrorInfo) => void
 }
 
+/** What the socket derivation can report once a run has sessions. */
+type SocketStatus = Extract<FeedStatus, 'live' | 'degraded' | 'unavailable'>
+
+/**
+ * The engine's lifecycle, as one value (issue #29). It replaces a `stopped`
+ * boolean, a `status` string and a `writeFailing` flag that were tracked side
+ * by side, so the combinations that cannot happen — stopped but `live`, a
+ * write failure remembered while idle — can no longer be represented.
+ *
+ *   idle ─start→ starting ─sessions up→ running ─stop→ stopping → stopped
+ *                  │                       │
+ *                  └──────── 'moved' ──────┴→ moved (terminal)
+ *
+ * `start()` from `stopped` begins a fresh run; from `starting` or `running` it
+ * restarts (a double-tapped Begin). From `moved` it rejects: the room is
+ * someone else's, and a restart policy must never answer that. A host that
+ * really means to take it back calls `stop()` first.
+ *
+ * `writeFailing` is the store's verdict — a write the sink refused or that
+ * threw. It is held apart from the socket derivation rather than folded into
+ * `status`, and must be *cleared* by the next write that lands: set directly
+ * on the status it pinned the feed to `degraded` for the rest of the session,
+ * because nothing re-derived after a socket-quiet recovery, and the 4 s
+ * heartbeat then republished `degraded` while every write was landing.
+ */
+export type EngineLifecycle =
+  | { phase: 'idle'; status: 'idle' }
+  | { phase: 'starting'; status: 'connecting' | SocketStatus; writeFailing: boolean }
+  | { phase: 'running'; status: SocketStatus; writeFailing: boolean }
+  | { phase: 'stopping'; status: 'closed' }
+  | { phase: 'stopped'; status: 'closed' }
+  | { phase: 'moved'; status: 'unavailable' }
+
+export type EnginePhase = EngineLifecycle['phase']
+
 export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   private readonly pair: LanguagePack['pair']
   private readonly coordinator: TargetTurnCoordinator
@@ -252,18 +287,7 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
   private idleTimer: ReturnType<typeof setInterval> | null = null
   private partialTimer: ReturnType<typeof setTimeout> | null = null
-  private status: FeedStatus = 'idle'
-  /**
-   * A write the sink refused or that threw — a store concern, not a socket
-   * one, which is why it is held apart from `deriveStatus()` rather than
-   * folded into it. It must be *cleared* by the next write that lands: set
-   * directly on the status it pinned the feed to `degraded` for the rest of
-   * the session, because nothing re-derived after a socket-quiet recovery,
-   * and the 4 s heartbeat then republished `degraded` while every write was
-   * landing.
-   */
-  private writeFailing = false
-  private stopped = true
+  private lifecycle: EngineLifecycle = { phase: 'idle', status: 'idle' }
   /** The newest partial replaces older partials while the slot is closed. */
   private pendingPartial: MergedUtterance | null = null
   /**
@@ -351,13 +375,17 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   }
 
   async start(startOptions: EngineStartOptions<G> = {}): Promise<void> {
+    // 'moved' is terminal: the room is someone else's, and a restart policy
+    // must never answer it. Only a deliberate `stop()` leaves it.
+    if (this.lifecycle.phase === 'moved') {
+      throw new Error("the feed moved to another publisher; stop() before starting again — a restart policy must not answer 'moved'")
+    }
     // A host that starts twice without an intervening stop — a double-tapped
     // Begin, the same race `AudioCapture` hardens against — otherwise orphaned
     // the previous pair of intervals: nothing held their handles any more, so
     // they ran for the life of the page, doubling the status heartbeat and
     // running the idle poll twice per tick forever.
     this.clearTimers()
-    this.stopped = false
     this.lastChunkAt = 0
     this.awaitingFirstText.clear()
     this.awaitingRecognition.clear()
@@ -368,8 +396,7 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
     this.textToPublished.reset()
     this.reportLatency()
     // A new session does not inherit the last one's store trouble.
-    this.writeFailing = false
-    this.setStatus('connecting')
+    this.transition({ phase: 'starting', status: 'connecting', writeFailing: false })
 
     // The sink's preparation runs alongside the socket opens, not before
     // them: it only has to land before the first state write, which cannot
@@ -384,15 +411,22 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
       throw cause
     }
 
-    if (this.stopped) return
+    const settled = this.lifecycle
+    if (settled.phase !== 'starting' && settled.phase !== 'running') return
     // `live` when both opened; a direction that failed to open during start is
     // already `degraded`, exactly as it would be after a later drop.
-    this.refreshStatus()
+    this.transition({
+      phase: 'running',
+      status: this.socketStatus(settled.writeFailing),
+      writeFailing: settled.writeFailing,
+    })
     // Announce immediately: without this a surface keeps the previous
     // session's last state until the first heartbeat (~4 s) or the first
     // published segment (caption-start-clears-the-wall).
     void this.outbox.requestState({ immediate: true })
 
+    // A concurrent start() may already have armed these; one pair only.
+    this.clearTimers()
     this.heartbeatTimer = setInterval(() => void this.heartbeat(), HEARTBEAT_INTERVAL_MS)
     this.idleTimer = setInterval(() => {
       this.publishCoordinatorEvents(this.coordinator.finalizeIdle(Date.now()))
@@ -424,13 +458,15 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
    * never show a gap again.
    */
   pushAudio(base64Pcm16: string, hasVoice = true): void {
-    if (this.stopped) return
+    if (!this.active) return
     if (hasVoice) this.noteChunkArrival(Date.now())
     this.sessions.sendAudio(base64Pcm16)
   }
 
   async stop(): Promise<void> {
-    this.stopped = true
+    // The feed says it ended rather than freezing on its last line, and from
+    // here on no socket event may re-derive it back to `live`.
+    this.transition({ phase: 'stopping', status: 'closed' })
     await this.capture?.stop().catch(() => undefined)
     this.sessions.stop()
     this.clearTimers()
@@ -444,16 +480,24 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
     this.published.clear()
     this.retracted.clear()
 
-    // The feed says it ended rather than freezing on its last line. Terminal,
-    // so it bypasses the interval too — `stop()` awaits this, and waiting out
-    // a rate limit to announce that there is nothing left to rate limit only
-    // delays the host's own teardown.
-    this.setStatus('closed')
+    // Terminal, so the announcement bypasses the interval too — `stop()`
+    // awaits this, and waiting out a rate limit to announce that there is
+    // nothing left to rate limit only delays the host's own teardown.
+    this.transition({ phase: 'stopped', status: 'closed' })
     await this.outbox.requestState({ immediate: true })
   }
 
   get currentStatus(): FeedStatus {
-    return this.status
+    return this.lifecycle.status
+  }
+
+  get currentPhase(): EnginePhase {
+    return this.lifecycle.phase
+  }
+
+  /** A run is in progress: frames, audio and writes are acted on. */
+  private get active(): boolean {
+    return this.lifecycle.phase === 'starting' || this.lifecycle.phase === 'running'
   }
 
   get captureDiagnostics(): CaptureDiagnostics | null {
@@ -468,7 +512,7 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   }
 
   /** The one status derivation: live needs both directions, one is degraded. */
-  private deriveStatus(): FeedStatus {
+  private deriveStatus(): SocketStatus {
     const open = this.sessions.openCount
     return open === this.pair.length ? 'live' : open > 0 ? 'degraded' : 'unavailable'
   }
@@ -478,9 +522,16 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
    * whose sockets are both up; it can never improve on an outage the socket
    * derivation already reports, so it only ever pulls `live` down.
    */
-  private refreshStatus(): void {
+  private socketStatus(writeFailing: boolean): SocketStatus {
     const derived = this.deriveStatus()
-    this.setStatus(this.writeFailing && derived === 'live' ? 'degraded' : derived)
+    return writeFailing && derived === 'live' ? 'degraded' : derived
+  }
+
+  /** Re-derives a run's status. Outside a run there is nothing to derive. */
+  private refreshStatus(): void {
+    const current = this.lifecycle
+    if (current.phase !== 'starting' && current.phase !== 'running') return
+    this.transition({ ...current, status: this.socketStatus(current.writeFailing) })
   }
 
   /**
@@ -491,7 +542,7 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
    * session.
    */
   private async terminateFeed(): Promise<void> {
-    this.stopped = true
+    this.transition({ phase: 'moved', status: 'unavailable' })
     // 'moved' is the one death an automatic restart must never answer: the
     // room is legitimately someone else's now.
     this.options.onDead?.('moved')
@@ -499,7 +550,6 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
     this.clearTimers()
     this.clearPendingPartial()
     this.outbox.discardSegments()
-    this.setStatus('unavailable')
     // Best effort only: this write carries the old authority, and if the room
     // has truly moved on the store refuses it. The host learns the outage from
     // `onStatus`/`onDead` either way; a surface from its staleness window.
@@ -567,37 +617,45 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   // Frames
   // -------------------------------------------------------------------------
 
-  private handleMessage(target: LangTag, parsed: ParsedLiveMessage, receivedAt: number): void {
-    if (this.stopped) return
-    // Text, not a bare `turnComplete`: the figure is time-to-first-*text*, and
-    // a completion frame carrying none is not what the room is waiting for.
+  private handleMessage(target: LangTag, message: TranscriptMessage, receivedAt: number): void {
+    if (!this.active) return
     // Every text frame reaches a surface now that idle retirement advances the
     // cursors instead of quarantining (fix-caption-idle-turn-boundary), so
     // every text frame is fair to measure.
+    let turn: TurnMessage
+    let pending: Map<LangTag, number>
+    let trackers: Map<LangTag, LatencyTracker>
+    switch (message.kind) {
+      case 'input':
+        turn = { inputText: message.text }
+        pending = this.awaitingRecognition
+        trackers = this.recognition
+        break
+      case 'output':
+        turn = { outputText: message.text }
+        pending = this.awaitingTranslation
+        trackers = this.translation
+        break
+      default:
+        return message satisfies never
+    }
     let latencyChanged = false
-    for (const [text, pending, trackers] of [
-      [parsed.inputText, this.awaitingRecognition, this.recognition],
-      [parsed.outputText, this.awaitingTranslation, this.translation],
-    ] as const) {
-      const onset = pending.get(target)
-      if (text && onset !== undefined) {
-        pending.delete(target)
-        latencyChanged = trackers.get(target)!.record(receivedAt - onset) || latencyChanged
-        if (pending === this.awaitingTranslation) {
-          // Only the translating target emits output under the pinned protocol.
-          // Its peer must not carry this run into the next direction switch.
-          // A peer already armed for a different run still owns that sample.
-          for (const peer of this.pair) {
-            if (pending.get(peer) === onset) pending.delete(peer)
-          }
+    const onset = pending.get(target)
+    if (onset !== undefined) {
+      pending.delete(target)
+      latencyChanged = trackers.get(target)!.record(receivedAt - onset)
+      if (message.kind === 'output') {
+        // Only the translating target emits output under the pinned protocol.
+        // Its peer must not carry this run into the next direction switch.
+        // A peer already armed for a different run still owns that sample.
+        for (const peer of this.pair) {
+          if (pending.get(peer) === onset) pending.delete(peer)
         }
       }
     }
-    if (parsed.inputText || parsed.outputText) {
-      latencyChanged = this.noteFirstText(target, receivedAt) || latencyChanged
-    }
+    latencyChanged = this.noteFirstText(target, receivedAt) || latencyChanged
     if (latencyChanged) this.reportLatency()
-    this.publishCoordinatorEvents(this.coordinator.accept(target, parsed, receivedAt))
+    this.publishCoordinatorEvents(this.coordinator.accept(target, turn, receivedAt))
   }
 
   // -------------------------------------------------------------------------
@@ -610,7 +668,7 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
    * rapidly corrected transcript visibly lag behind the model.
    */
   private queuePartial(merged: MergedUtterance): void {
-    if (this.stopped) return
+    if (!this.active) return
     this.pendingPartial = merged
     if (this.throttle.tryAcquire()) {
       this.flushPendingPartial()
@@ -628,7 +686,7 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   }
 
   private flushPartialWhenPermitted(): void {
-    if (this.stopped || !this.pendingPartial) return
+    if (!this.active || !this.pendingPartial) return
     if (!this.throttle.tryAcquire()) {
       this.schedulePartialFlush()
       return
@@ -639,7 +697,7 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   private flushPendingPartial(): void {
     const pending = this.pendingPartial
     this.pendingPartial = null
-    if (!pending || this.stopped) return
+    if (!pending || !this.active) return
     this.outbox.offerPartial(pending.utteranceId, pending)
   }
 
@@ -712,7 +770,7 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
     merged: Pick<MergedUtterance, 'sourceLang' | 'original' | 'translated' | 'startedAt' | 'updatedAt'>,
     final: boolean,
   ): Promise<void> {
-    if (this.stopped) return
+    if (!this.active) return
     // A write the outbox queued before the retraction landed would put the
     // stale partial straight back after its retraction. Consumed on use: the
     // id never recurs, so the entry has done its job.
@@ -778,16 +836,18 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   }
 
   private noteWriteFailed(): void {
-    this.writeFailing = true
-    this.refreshStatus()
+    const current = this.lifecycle
+    if (current.phase !== 'starting' && current.phase !== 'running') return
+    this.transition({ ...current, writeFailing: true, status: this.socketStatus(true) })
   }
 
   /** Clears the store's verdict — and only then re-derives, so a landing write
    * cannot churn `onStatus` on every segment of a healthy feed. */
   private noteWriteLanded(): void {
-    if (!this.writeFailing) return
-    this.writeFailing = false
-    this.refreshStatus()
+    const current = this.lifecycle
+    if (current.phase !== 'starting' && current.phase !== 'running') return
+    if (!current.writeFailing) return
+    this.transition({ ...current, writeFailing: false, status: this.socketStatus(false) })
   }
 
   /**
@@ -800,16 +860,17 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
 
   private async writeStateNow(): Promise<void> {
     try {
-      await this.options.sink.publishStatus(this.status)
+      await this.options.sink.publishStatus(this.lifecycle.status)
     } catch (cause) {
       this.options.onError(asError(cause))
     }
   }
 
-  private setStatus(status: FeedStatus): void {
-    if (this.status === status) return
-    this.status = status
-    this.options.onStatus?.(status)
+  /** The one place the lifecycle changes; `onStatus` fires on a new status only. */
+  private transition(next: EngineLifecycle): void {
+    const previous = this.lifecycle.status
+    this.lifecycle = next
+    if (next.status !== previous) this.options.onStatus?.(next.status)
   }
 }
 

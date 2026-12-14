@@ -26,7 +26,7 @@ import type { LangTag } from '../../src/lang/types'
 export interface ReplayRecord {
   atMs: number
   target?: LangTag
-  frame?: Record<string, unknown>
+  frame?: Record<string, unknown> | Record<string, unknown>[]
   /** Close the given target's socket (a server-initiated drop). */
   close?: { target: LangTag; code?: number; reason?: string }
   /** Open the newest not-yet-open socket for the target (a reconnect landing). */
@@ -51,13 +51,27 @@ export function loadFixture(name: string): ReplayRecord[] {
     .map((line) => JSON.parse(line) as ReplayRecord)
 }
 
+/** Engine options to override; `sink`, if given, must record (`RecordingSink` or a subclass). */
+export type ReplayOverrides = Partial<Omit<EngineOptions, 'sink'>> & { sink?: RecordingSink }
+
 /** Runs a fixture and returns what the sink saw. Uses fake timers internally. */
 export async function replay(
   name: string,
-  overrides: Partial<EngineOptions> = {},
+  overrides: ReplayOverrides = {},
 ): Promise<ReplayResult> {
-  const records = loadFixture(name)
-  const sink = new RecordingSink()
+  return replayRecords(loadFixture(name), overrides)
+}
+
+/**
+ * Runs records — a fixture's, or generated ones — and returns what the sink
+ * saw. Uses fake timers internally. A `sink` override is used as the
+ * recording sink, so a test can record more than `RecordingSink` does.
+ */
+export async function replayRecords(
+  records: readonly ReplayRecord[],
+  overrides: ReplayOverrides = {},
+): Promise<ReplayResult> {
+  const { sink = new RecordingSink(), ...engineOverrides } = overrides
   const errors: Error[] = []
   const mint = async (target: LangTag) => ({ token: `token-${target}`, sessionConfig: {} })
 
@@ -80,7 +94,7 @@ export async function replay(
       createChannel: ({ token }) => new StubSocket(token),
       audioFeed: new RecordingAudioFeed(),
       onError: (error) => errors.push(error),
-      ...overrides,
+      ...engineOverrides,
     })
 
     const starting = engine.start({ microphone: false })

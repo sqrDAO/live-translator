@@ -9,21 +9,8 @@ function coordinator(options: { forcedSourceLang?: string; maxUtteranceSentences
   return new TargetTurnCoordinator(IDLE, { pair: enVi.pair, detect: enVi.detect, ...options })
 }
 
-describe('turn coordination with no turnComplete', () => {
-  it('keeps a fast target\'s next turn separate from a slow peer\'s prior turn', () => {
-    const c = coordinator()
-    const at = 1_000
-    c.accept('vi', { inputText: 'Hello', outputText: 'Xin chào', turnComplete: true }, at)
-    c.accept('vi', { inputText: 'Next', outputText: 'Tiếp theo' }, at + 1)
-    const first = c.accept('en', { inputText: 'Hello', outputText: 'Hello', turnComplete: true }, at + 2)
-    expect(first[0]).toMatchObject({ kind: 'final', utteranceId: 'u0', merged: { translated: 'Xin chào' } })
-
-    c.accept('en', { inputText: 'Next', outputText: 'Next', turnComplete: true }, at + 3)
-    const second = c.accept('vi', { turnComplete: true }, at + 4)
-    expect(second[0]).toMatchObject({ kind: 'final', utteranceId: 'u1', merged: { translated: 'Tiếp theo' } })
-  })
-
-  it('publishes every utterance when turnComplete never arrives at all', () => {
+describe('turn coordination with idle retirement as the only boundary', () => {
+  it('publishes every utterance with no turn event at all', () => {
     // The real shape of the current protocol: transcription fragments only,
     // turns separated by nothing but silence. Each idle retirement must both
     // publish the finished utterance and open the next.
@@ -42,21 +29,21 @@ describe('turn coordination with no turnComplete', () => {
   it('attaches a peer frame arriving after idle retirement to the successor, not a dead turn', () => {
     const c = coordinator()
     const at = 1_000
-    c.accept('vi', { inputText: 'First', outputText: 'Mot', turnComplete: true }, at)
-    expect(c.finalizeIdle(at + IDLE)).toHaveLength(1)
+    c.accept('vi', { inputText: 'First', outputText: 'Mot' }, at)
+    expect(c.finalizeIdle(at + IDLE)).toMatchObject([{ kind: 'final', utteranceId: 'u0' }])
     // Late EN passthrough for the retired turn: unpublishable alone, lands in u1.
-    expect(c.accept('en', { inputText: 'First', outputText: 'First', turnComplete: true }, at + IDLE + 1)).toEqual([])
-    const next = c.accept('vi', { inputText: 'Second', outputText: 'Hai', turnComplete: true }, at + IDLE + 2)
-    expect(next[0]).toMatchObject({ kind: 'final', utteranceId: 'u1', merged: { translated: 'Hai' } })
+    expect(c.accept('en', { inputText: 'First', outputText: 'First' }, at + IDLE + 1)).toEqual([])
+    const next = c.accept('vi', { inputText: 'Second', outputText: 'Hai' }, at + IDLE + 2)
+    expect(next[0]).toMatchObject({ kind: 'partial', utteranceId: 'u1' })
   })
 
   it('retires an unpublishable turn with a retract so a stale partial comes down', () => {
     const c = coordinator()
     const at = 1_000
-    c.accept('vi', { inputText: 'Xin chào', outputText: 'Xin chào', turnComplete: true }, at)
-    expect(c.accept('en', { inputText: 'Xin chào', turnComplete: true }, at + 1)).toEqual([
-      { kind: 'retract', utteranceId: 'u0' },
-    ])
+    // A source-language echo with no translation is never publishable.
+    c.accept('vi', { inputText: 'Xin chào', outputText: 'Xin chào' }, at)
+    c.accept('en', { inputText: 'Xin chào' }, at + 1)
+    expect(c.finalizeIdle(at + 1 + 3_000)).toEqual([{ kind: 'retract', utteranceId: 'u0' }])
   })
 })
 

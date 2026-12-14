@@ -186,7 +186,7 @@ Verify at least, per deployment:
 
 - the client-secret endpoint is `POST /v1/realtime/translations/client_secrets`, and which field the secret comes back in (`value`, or `client_secret`; the code reads both);
 - the SDP exchange is `POST /v1/realtime/translations/calls` and events arrive on the `oai-events` data channel;
-- the event names: `session.input_transcript.delta`, `session.output_transcript.delta`, `session.closed`, `error`;
+- the event names: `session.input_transcript.delta`, `session.output_transcript.delta`, `session.closed`, `error` (their shapes live in one schema, `test/support/server-events.ts`: change it first when a probe disagrees, and every fixture and parser case that no longer holds fails);
 - that `zh` is accepted as an output language, and which script it writes;
 - how long a translation session lasts before the server ends it (Gemini rotated every ~10 minutes).
 
@@ -246,6 +246,13 @@ npm install
 npm run verify        # lint + typecheck + test + build
 npm test              # the whole suite: no network, no credentials, no emulator
 ```
+
+The suite includes property-based tests (`fast-check`, dev-only): the
+reconnect ladder against a model (`test/session-ladder.property.test.ts`),
+delta accumulation and the sentence cap under any delta split
+(`test/transcript.property.test.ts`), and generated frame sequences through the
+replay harness (`test/replay.property.test.ts`). A failure prints the shrunk
+counterexample; paste it into a fixture or unit test before fixing.
 
 ### Environment variables
 

@@ -20,7 +20,7 @@
 import type { LangTag, LanguagePair } from '../lang/types.js'
 import { assertLanguagePair } from '../lang/types.js'
 import { PcmTrackFeed, type AudioFeed } from '../audio/track-feed.js'
-import { parseLiveMessage, type ParsedLiveMessage } from '../openai/frames.js'
+import { parseLiveMessage, type TranscriptMessage } from '../openai/frames.js'
 import {
   isPublicationMoved,
   type FeedDeathReason,
@@ -64,10 +64,11 @@ export interface LiveSessionManagerOptions<G extends TokenGrant = TokenGrant> {
   /** After a re-mint: the same authority (`'renewed'`), or the room moved on (`'moved'`). */
   adoptRenewal: (grant: G) => 'renewed' | 'moved'
   /**
-   * A text or completion frame. `receivedAt` was stamped at the socket
-   * boundary, before the Blob decode and the lane wait.
+   * A transcript delta. `receivedAt` was stamped at the socket boundary,
+   * before the Blob decode and the lane wait. Lifecycle and error events are
+   * the manager's and never reach here.
    */
-  onMessage: (target: LangTag, message: ParsedLiveMessage, receivedAt: number) => void
+  onMessage: (target: LangTag, message: TranscriptMessage, receivedAt: number) => void
   /** A reconnect succeeded in opening a socket for `target`. */
   onReconnected: (target: LangTag) => void
   /** A socket error. One failed direction is a degraded feed, not a dead one. */
@@ -112,6 +113,18 @@ export interface SessionErrorInfo {
   message: string
 }
 
+/**
+ * The manager's lifecycle, as one value. `idle` before the first `start()`,
+ * `running` between `start()` and `stop()`, `stopped` after `stop()`, and
+ * `moved` after a renewal found the room someone else's. Only `running`
+ * reconnects, rotates or delivers messages; a `start()` from any other phase
+ * begins a fresh run with a fresh reconnect budget.
+ *
+ * This replaces a `stopped` boolean beside a `reconnectsCancelled` flag, which
+ * were only ever set together and so could only drift apart by mistake.
+ */
+export type SessionManagerPhase = 'idle' | 'running' | 'stopped' | 'moved'
+
 interface ReconnectState {
   attempts: number
   timer: ReturnType<typeof setTimeout> | null
@@ -129,16 +142,13 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
    * 5-attempt bound into an unbounded ~1 Hz mint loop.
    */
   private readonly reconnects = new Map<LangTag, ReconnectState>()
-  /** Set by `cancelReconnects()`; cleared by `start()`, so a restarted
-   * manager reconnects again instead of inheriting a spent counter. */
-  private reconnectsCancelled = false
   /**
    * Targets whose reconnection has given up for good. The feed is dead when
    * both are here; `deadFired` latches `onDead` to once per `start()`.
    */
   private readonly deadTargets = new Set<LangTag>()
   private deadFired = false
-  private stopped = true
+  private phase: SessionManagerPhase = 'idle'
   private readonly audio: AudioFeed
 
   constructor(private readonly options: LiveSessionManagerOptions<G>) {
@@ -162,8 +172,9 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
    * to degrade yet. Resolves once every socket has opened, errored or closed.
    */
   async start(grants: Partial<Record<LangTag, G>> = {}): Promise<void> {
-    this.stopped = false
-    this.reconnectsCancelled = false
+    // A restarted manager reconnects again instead of inheriting a spent
+    // counter or a cancelled ladder.
+    this.phase = 'running'
     this.deadTargets.clear()
     this.deadFired = false
     for (const target of this.pair) {
@@ -182,7 +193,7 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
 
   /** Detaches every socket and cancels every pending reconnect. */
   stop(): void {
-    this.stopped = true
+    this.phase = 'stopped'
     // A pending reconnect must not outlive the operator's stop: a released
     // authority means another publisher may hold the room.
     this.cancelReconnects()
@@ -201,6 +212,16 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
   sendAudio(base64Pcm16: string): void {
     if (this.stopped) return
     this.audio.push(base64Pcm16)
+  }
+
+  /** Where the manager is in its lifecycle. */
+  get currentPhase(): SessionManagerPhase {
+    return this.phase
+  }
+
+  /** Anything but `running`: no reconnect, rotation or message is acted on. */
+  private get stopped(): boolean {
+    return this.phase !== 'running'
   }
 
   /** How many targets currently have an open socket. */
@@ -325,7 +346,7 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
    * nothing about whether the endpoint is failing.
    */
   private rotateSession(target: LangTag): void {
-    if (this.stopped || this.reconnectsCancelled) return
+    if (this.stopped) return
     const state = this.reconnects.get(target)!
     // A backed-off reconnect already in flight is recovering from a real
     // failure; it owns this target and its ladder.
@@ -359,7 +380,7 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
   }
 
   private scheduleReconnect(target: LangTag): void {
-    if (this.stopped || this.reconnectsCancelled) return
+    if (this.stopped) return
     const state = this.reconnects.get(target)!
     if (state.timer) return
     // Bounded: past the ceiling the feed stays in the state it last reported
@@ -408,7 +429,7 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
    * an error banner every 4 s for the rest of the session.
    */
   private terminate(): void {
-    this.stopped = true
+    this.phase = 'moved'
     this.cancelReconnects()
     this.detachSessions()
     this.audio.close()
@@ -456,10 +477,9 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
   }
 
   private cancelReconnects(): void {
-    // An explicit flag rather than pinning `attempts` to the ceiling: the
-    // counter keeps one meaning, and `start()` clears the flag so a stopped
-    // manager can be restarted with its reconnects working.
-    this.reconnectsCancelled = true
+    // Callers leave `running` first, so no timer can be re-armed behind this:
+    // every scheduling path checks the phase. Leaving `attempts` alone keeps
+    // the counter's one meaning; `start()` resets it.
     for (const state of this.reconnects.values()) {
       if (state.timer) clearTimeout(state.timer)
       state.timer = null
@@ -469,32 +489,38 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
   private async handleMessage(target: LangTag, data: unknown, receivedAt: number): Promise<void> {
     const parsed = await parseLiveMessage(data)
     if (!parsed || this.stopped) return
-    // Lifecycle events are handled above the attempts reset: `session.created`
-    // arrives right after the connection opens, and treating it as "the
-    // outage is over" would re-open the unbounded-loop gap the reset guards
-    // against.
-    if (parsed.sessionReady) return
-    if (parsed.error) {
-      // Most are recoverable and the session stays open; if it does not, its
-      // close takes the failure path. Not `onFailure`: a host banners those,
-      // and a repeated recoverable notice would read as a broken feed while
-      // captions are still publishing.
-      const info: SessionErrorInfo = { target, ...parsed.error }
-      if (this.options.onSessionError) this.options.onSessionError(info)
-      else console.warn('[live-translate] session error', info)
-      return
+    switch (parsed.kind) {
+      case 'ready':
+        // Handled above the attempts reset: `session.created` arrives right
+        // after the connection opens, and treating it as "the outage is over"
+        // would re-open the unbounded-loop gap the reset guards against.
+        return
+      case 'error': {
+        // Most are recoverable and the session stays open; if it does not, its
+        // close takes the failure path. Not `onFailure`: a host banners those,
+        // and a repeated recoverable notice would read as a broken feed while
+        // captions are still publishing.
+        const info: SessionErrorInfo = { target, ...parsed.error }
+        if (this.options.onSessionError) this.options.onSessionError(info)
+        else console.warn('[live-translate] session error', info)
+        return
+      }
+      case 'closed':
+        // The server finished this session. Reconnect on our own clock rather
+        // than waiting out the close plus backoff with the feed degraded.
+        this.rotateSession(target)
+        return
+      case 'input':
+      case 'output':
+        // THIS is the end of an outage: transcript text, not a handshake. An
+        // endpoint that accepts the connection and closes it at once never
+        // gets here, so its reconnects stay bounded at the attempt ceiling.
+        this.reconnects.get(target)!.attempts = 0
+        this.options.onMessage(target, parsed, receivedAt)
+        return
+      default:
+        return parsed satisfies never
     }
-    if (parsed.closed) {
-      // The server finished this session. Reconnect on our own clock rather
-      // than waiting out the close plus backoff with the feed degraded.
-      this.rotateSession(target)
-      return
-    }
-    // THIS is the end of an outage: transcript text, not a handshake. An
-    // endpoint that accepts the connection and closes it at once never gets
-    // here, so its reconnects stay bounded at the attempt ceiling.
-    this.reconnects.get(target)!.attempts = 0
-    this.options.onMessage(target, parsed, receivedAt)
   }
 }
 

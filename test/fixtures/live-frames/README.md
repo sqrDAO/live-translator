@@ -12,6 +12,9 @@ A record is one JSON object per line:
   `session.output_transcript.delta` (the translation), `session.created`,
   `session.closed`, `error`. The fixtures were first authored as Gemini Live
   frames and converted when the engine moved to OpenAI (2026-12-03).
+  Every frame is validated against the server-event schema in
+  `test/support/server-events.ts` (`test/event-contract.test.ts`); a fixture
+  the schema rejects fails the suite.
 - `{ "atMs": <n>, "close": { "target": "<lang>", "code": <n> } }` — a
   server-initiated close of that target's socket.
 - `{ "atMs": <n>, "reopen": { "target": "<lang>" } }` — open the channel a
