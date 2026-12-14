@@ -14,7 +14,10 @@ A record is one JSON object per line:
   frames and converted when the engine moved to OpenAI (2026-12-03).
   Every frame is validated against the server-event schema in
   `test/support/server-events.ts` (`test/event-contract.test.ts`); a fixture
-  the schema rejects fails the suite.
+  the schema rejects fails the suite. The schema follows the reference's
+  required fields, so every frame carries an `event_id`, and a
+  `session.created` / `session.updated` carries a `session` with `id`, `type`,
+  `model`, `audio` and `expires_at` — even where the parser ignores them.
 - `{ "atMs": <n>, "close": { "target": "<lang>", "code": <n> } }` — a
   server-initiated close of that target's socket.
 - `{ "atMs": <n>, "reopen": { "target": "<lang>" } }` — open the channel a

@@ -7,7 +7,13 @@ import { describe, expect, it } from 'vitest'
 
 import { parseLiveMessage, type ParsedLiveMessage } from '../src/openai/frames'
 import { loadFixture } from './support/replay'
-import { arbitraryServerEvent, arbitraryUnknownType, ServerEvent, SERVER_EVENT_TYPES } from './support/server-events'
+import {
+  arbitraryServerEvent,
+  arbitraryUnknownType,
+  ServerEvent,
+  SERVER_EVENT_TYPES,
+  translationSession,
+} from './support/server-events'
 
 const fixtureDir = fileURLToPath(new URL('./fixtures/live-frames/', import.meta.url))
 const fixtures = readdirSync(fixtureDir).filter((name) => name.endsWith('.jsonl') && !name.startsWith('._'))
@@ -40,6 +46,46 @@ describe('replay fixtures conform to the server-event schema', () => {
       const times = loadFixture(name).map((record) => record.atMs)
       expect([...times].sort((a, b) => a - b), name).toEqual(times)
     }
+  })
+})
+
+describe('the server-event schema rejects what the reference requires', () => {
+  const conforming: Record<string, Record<string, unknown>> = {
+    'session.input_transcript.delta': { type: 'session.input_transcript.delta', event_id: 'event_1', delta: 'Hello' },
+    'session.output_transcript.delta': { type: 'session.output_transcript.delta', event_id: 'event_1', delta: 'Xin chào' },
+    'session.created': { type: 'session.created', event_id: 'event_1', session: translationSession() },
+    'session.updated': { type: 'session.updated', event_id: 'event_1', session: translationSession() },
+    'session.closed': { type: 'session.closed', event_id: 'event_1' },
+    error: { type: 'error', event_id: 'event_1', error: { message: 'nope' } },
+  }
+
+  it('covers every event type the schema knows', () => {
+    expect(Object.keys(conforming).sort()).toEqual([...SERVER_EVENT_TYPES].sort())
+  })
+
+  it.each(Object.entries(conforming))('accepts a complete %s', (_type, event) => {
+    expect(v.is(ServerEvent, event)).toBe(true)
+  })
+
+  it.each(Object.entries(conforming))('rejects %s without an event_id', (_type, event) => {
+    const { event_id: _omitted, ...rest } = event
+    expect(v.is(ServerEvent, rest)).toBe(false)
+    expect(v.is(ServerEvent, { ...rest, event_id: '' })).toBe(false)
+  })
+
+  const requiredSessionFields = ['id', 'type', 'model', 'audio', 'expires_at'] as const
+  const lifecycle = ['session.created', 'session.updated'] as const
+
+  it.each(lifecycle.flatMap((type) => requiredSessionFields.map((field) => [type, field] as const)))(
+    'rejects %s whose session omits %s',
+    (type, field) => {
+      const { [field]: _omitted, ...session } = translationSession()
+      expect(v.is(ServerEvent, { ...conforming[type], session })).toBe(false)
+    },
+  )
+
+  it.each(lifecycle)('rejects %s with an empty session', (type) => {
+    expect(v.is(ServerEvent, { ...conforming[type], session: {} })).toBe(false)
   })
 })
 

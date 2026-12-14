@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { FeedStatus } from '../src/sink'
+import type { FeedStatus, TokenGrant } from '../src/sink'
 import { flush, liveMessage, makeHarness, retire, start, StubSocket } from './support/harness'
 
 // The engine's lifecycle is one value (issue #29): these pin the transitions
@@ -94,6 +94,104 @@ describe('engine lifecycle', () => {
     await start(engine)
     expect(engine.currentPhase).toBe('running')
     await engine.stop()
+  })
+
+  it('a start issued from the closed notification waits out the teardown and ends running', async () => {
+    let restarting: Promise<void> | null = null
+    let restartOnClose = false
+    const { engine } = makeHarness({
+      onStatus: (status) => {
+        if (status !== 'closed' || !restartOnClose) return
+        restartOnClose = false
+        restarting = engine.start({ microphone: false })
+      },
+    })
+    await start(engine)
+
+    restartOnClose = true
+    const stopping = engine.stop()
+    expect(restarting).not.toBeNull()
+    // The new run has not begun: the teardown is still in flight.
+    expect(engine.currentPhase).toBe('stopping')
+    await stopping
+    await flush()
+
+    const fresh = StubSocket.instances.slice(-2)
+    expect(fresh.every((socket) => !socket.closed)).toBe(true)
+    for (const socket of fresh) socket.open()
+    await restarting
+    expect(engine.currentPhase).toBe('running')
+    expect(engine.currentStatus).toBe('live')
+    expect(fresh.every((socket) => !socket.closed)).toBe(true)
+    await engine.stop()
+  })
+
+  it('shares one teardown between concurrent stops', async () => {
+    const { engine, audio } = makeHarness()
+    await start(engine)
+    await Promise.all([engine.stop(), engine.stop()])
+    expect(audio.closed).toBe(1)
+    expect(engine.currentPhase).toBe('stopped')
+  })
+
+  describe('overlapping starts', () => {
+    /** A mint whose first two calls (the first start's pair) wait on the test. */
+    function deferredFirstMint() {
+      const held: Array<{ resolve: (grant: TokenGrant) => void; reject: (error: Error) => void; target: string }> = []
+      let calls = 0
+      const mintToken = (target: string): Promise<TokenGrant> => {
+        calls += 1
+        const n = calls
+        if (n <= 2) return new Promise((resolve, reject) => held.push({ resolve, reject, target }))
+        return Promise.resolve({ token: `token-${target}-${n}`, sessionConfig: {} })
+      }
+      return { mintToken, held }
+    }
+
+    it('ignores the superseded start when its mint succeeds late', async () => {
+      const { mintToken, held } = deferredFirstMint()
+      const { engine } = makeHarness({ mintToken })
+      const first = engine.start({ microphone: false })
+      await flush()
+      expect(held).toHaveLength(2)
+
+      await start(engine)
+      const live = StubSocket.instances.slice()
+      expect(live).toHaveLength(2)
+      expect(engine.currentStatus).toBe('live')
+
+      for (const { resolve, target } of held) resolve({ token: `stale-${target}`, sessionConfig: {} })
+      await first
+      await flush()
+
+      // No socket opened on the stale grants, and the live run kept its own.
+      expect(StubSocket.instances).toHaveLength(2)
+      expect(live.every((socket) => !socket.closed)).toBe(true)
+      expect(engine.currentPhase).toBe('running')
+      expect(engine.currentStatus).toBe('live')
+      await engine.stop()
+    })
+
+    it('ignores the superseded start when its mint fails late', async () => {
+      const { mintToken, held } = deferredFirstMint()
+      const { engine, errors } = makeHarness({ mintToken })
+      const first = engine.start({ microphone: false })
+      await flush()
+
+      await start(engine)
+      const live = StubSocket.instances.slice()
+
+      for (const { reject } of held) reject(new Error('mint refused'))
+      // Superseded, so it neither rejects nor stops the run that replaced it.
+      await expect(first).resolves.toBeUndefined()
+      await flush()
+
+      expect(live.every((socket) => !socket.closed)).toBe(true)
+      expect(engine.currentPhase).toBe('running')
+      expect(engine.currentStatus).toBe('live')
+      expect(errors).toEqual([])
+      await engine.stop()
+    })
   })
 
   it('ignores audio and frames outside a run', async () => {

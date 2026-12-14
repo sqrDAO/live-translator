@@ -230,7 +230,9 @@ type SocketStatus = Extract<FeedStatus, 'live' | 'degraded' | 'unavailable'>
  *                  └──────── 'moved' ──────┴→ moved (terminal)
  *
  * `start()` from `stopped` begins a fresh run; from `starting` or `running` it
- * restarts (a double-tapped Begin). From `moved` it rejects: the room is
+ * restarts (a double-tapped Begin), and the newer start owns the engine — an
+ * older one whose mint settles late, either way, changes nothing. From
+ * `stopping` it waits for the teardown to finish, then starts fresh. From `moved` it rejects: the room is
  * someone else's, and a restart policy must never answer that. A host that
  * really means to take it back calls `stop()` first.
  *
@@ -288,6 +290,18 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   private idleTimer: ReturnType<typeof setInterval> | null = null
   private partialTimer: ReturnType<typeof setTimeout> | null = null
   private lifecycle: EngineLifecycle = { phase: 'idle', status: 'idle' }
+  /**
+   * Which `start()` owns the engine. Bumped by every `start()` and `stop()`,
+   * so a start whose awaits settle after a newer start (or a stop) knows it
+   * was superseded and neither arms timers nor tears the newer run down.
+   */
+  private run = 0
+  /**
+   * Set before `stop()` reports anything and cleared once its teardown has
+   * settled, so a `start()` or `stop()` issued meanwhile — including from the
+   * `closed` notification itself — waits it out. Never rejects.
+   */
+  private stopGate: Promise<void> | null = null
   /** The newest partial replaces older partials while the slot is closed. */
   private pendingPartial: MergedUtterance | null = null
   /**
@@ -380,6 +394,13 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
     if (this.lifecycle.phase === 'moved') {
       throw new Error("the feed moved to another publisher; stop() before starting again — a restart policy must not answer 'moved'")
     }
+    // `stop()` announces `closed` before its teardown finishes, and a host
+    // may start again from that very notification. Starting into the
+    // teardown let the old stop() shut the new run's sessions down and left
+    // this start() resolving with the engine stopped. Wait it out instead.
+    // A teardown always ends `stopped`, never `moved`.
+    if (this.stopGate) await this.stopGate
+    const run = (this.run += 1)
     // A host that starts twice without an intervening stop — a double-tapped
     // Begin, the same race `AudioCapture` hardens against — otherwise orphaned
     // the previous pair of intervals: nothing held their handles any more, so
@@ -407,10 +428,16 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
         this.sessions.start(startOptions.grants ?? {}),
       ])
     } catch (cause) {
+      // A superseded start's failure is not the engine's: a newer start (or
+      // a stop) owns it now, and stopping here would tear a healthy run down.
+      if (run !== this.run) return
       await this.stop()
       throw cause
     }
 
+    // Superseded while the sessions opened: the newer start arms its own
+    // timers and microphone; a stop wants neither.
+    if (run !== this.run) return
     const settled = this.lifecycle
     if (settled.phase !== 'starting' && settled.phase !== 'running') return
     // `live` when both opened; a direction that failed to open during start is
@@ -463,7 +490,28 @@ export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
     this.sessions.sendAudio(base64Pcm16)
   }
 
-  async stop(): Promise<void> {
+  /**
+   * Ends the run. Concurrent calls share one teardown, and a `start()` issued
+   * before it finishes — even from the `closed` notification it sends first —
+   * waits for it rather than racing it.
+   */
+  stop(): Promise<void> {
+    if (this.stopGate) return this.stopGate
+    // The gate exists before `teardown()` runs a line: its first transition
+    // notifies the host synchronously, and that callback may call us back.
+    let settle!: () => void
+    this.stopGate = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    return this.teardown().finally(() => {
+      this.stopGate = null
+      settle()
+    })
+  }
+
+  private async teardown(): Promise<void> {
+    // Any start() still awaiting its sessions is superseded by this stop.
+    this.run += 1
     // The feed says it ended rather than freezing on its last line, and from
     // here on no socket event may re-derive it back to `live`.
     this.transition({ phase: 'stopping', status: 'closed' })

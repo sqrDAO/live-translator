@@ -72,6 +72,9 @@ const step: fc.Arbitrary<Step> = fc.oneof(
 function toRecords(steps: Step[]): ReplayRecord[] {
   const records: ReplayRecord[] = []
   let at = 0
+  // The reference requires an `event_id` on every server event.
+  let events = 0
+  const eventId = () => `event_${(events += 1)}`
   for (const s of steps) {
     at += s.gap
     switch (s.kind) {
@@ -79,12 +82,12 @@ function toRecords(steps: Step[]): ReplayRecord[] {
         records.push({
           atMs: at,
           target: s.target,
-          frame: { type: `session.${s.stream}_transcript.delta`, delta: s.text },
+          frame: { type: `session.${s.stream}_transcript.delta`, event_id: eventId(), delta: s.text },
         })
         break
       case 'rotate':
         // Rotation re-mints at once; the replacement lands shortly after.
-        records.push({ atMs: at, target: s.target, frame: { type: 'session.closed' } })
+        records.push({ atMs: at, target: s.target, frame: { type: 'session.closed', event_id: eventId() } })
         records.push({ atMs: (at += 100), reopen: { target: s.target } })
         break
       case 'drop':
@@ -113,33 +116,68 @@ describe('generated frame sequences through the replay harness', () => {
   })
 
   it('keeps the sink invariants for any frame sequence', async () => {
-    let finalsSeen = 0
-    let retractsSeen = 0
     await fc.assert(
       fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 40 }), async (steps) => {
-        const sink = new LoggingSink()
-        const { errors } = await replayRecords(toRecords(steps), { sink })
-        expect(errors).toEqual([])
-
-        const finalized = new Set<string>()
-        const retracted = new Set<string>()
-        for (const entry of sink.log) {
-          if (entry.op === 'retract') {
-            retracted.add(entry.id)
-            continue
-          }
-          expect(retracted.has(entry.id), `publish of ${entry.id} after its retraction`).toBe(false)
-          expect(finalized.has(entry.id), `${entry.final ? 'second final' : 'partial after final'} for ${entry.id}`).toBe(false)
-          if (entry.final) finalized.add(entry.id)
-        }
-        expect(sink.statuses.at(-1)).toBe('closed')
-        finalsSeen += finalized.size
-        retractsSeen += retracted.size
+        await replaySteps(steps)
       }),
       { numRuns: 120 },
     )
-    // The property is only as good as what it exercised.
-    expect(finalsSeen).toBeGreaterThan(0)
-    expect(retractsSeen).toBeGreaterThan(0)
   }, 60_000)
+
+  // The property holds vacuously for a sequence that finalizes or retracts
+  // nothing, so the two paths it guards are pinned here deterministically
+  // rather than hoped for in a random batch.
+  it('keeps the invariants on a sequence that retracts a published partial', async () => {
+    const { finalized, retracted } = await replaySteps([
+      // A partial publishes, then the turn retires unpublishable (an echo
+      // with no translation), so the partial must come down.
+      delta('vi', 'input', 'Blockchain blockchain'),
+      delta('vi', 'output', 'Karaoke karaoke'),
+      delta('en', 'input', 'Blockchain blockchain', 300),
+      delta('en', 'output', 'Karaoke karaoke'),
+      delta('vi', 'input', '', 2_000),
+    ])
+    expect(retracted.size).toBeGreaterThan(0)
+    expect(finalized.size).toBe(0)
+  })
+
+  it('keeps the invariants on a sequence that publishes a final', async () => {
+    const { finalized, retracted } = await replaySteps([
+      delta('vi', 'input', 'Hello everyone,'),
+      delta('vi', 'output', 'Xin chào mọi người,'),
+      delta('en', 'input', 'Hello everyone,', 100),
+      delta('en', 'output', 'Hello everyone,'),
+      delta('vi', 'input', '', 2_000),
+    ])
+    expect(finalized.size).toBeGreaterThan(0)
+    expect(retracted.size).toBe(0)
+  })
 })
+
+function delta(target: LangTag, stream: 'input' | 'output', text: string, gap = 0): Step {
+  return { kind: 'delta', gap, target, stream, text }
+}
+
+/**
+ * Replays one sequence and checks every invariant on it alone, so a failure
+ * is attributed to (and shrunk to) the sequence that caused it.
+ */
+async function replaySteps(steps: Step[]): Promise<{ finalized: Set<string>; retracted: Set<string> }> {
+  const sink = new LoggingSink()
+  const { errors } = await replayRecords(toRecords(steps), { sink })
+  expect(errors).toEqual([])
+
+  const finalized = new Set<string>()
+  const retracted = new Set<string>()
+  for (const entry of sink.log) {
+    if (entry.op === 'retract') {
+      retracted.add(entry.id)
+      continue
+    }
+    expect(retracted.has(entry.id), `publish of ${entry.id} after its retraction`).toBe(false)
+    expect(finalized.has(entry.id), `${entry.final ? 'second final' : 'partial after final'} for ${entry.id}`).toBe(false)
+    if (entry.final) finalized.add(entry.id)
+  }
+  expect(sink.statuses.at(-1)).toBe('closed')
+  return { finalized, retracted }
+}

@@ -149,6 +149,13 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
   private readonly deadTargets = new Set<LangTag>()
   private deadFired = false
   private phase: SessionManagerPhase = 'idle'
+  /**
+   * Which `start()` owns the manager. Bumped by every `start()`, `stop()` and
+   * terminal move, so an asynchronous continuation — a start's mint, a
+   * reattach's mint — that settles after a newer run began can tell it is
+   * stale and must not open sockets over the newer run's.
+   */
+  private run = 0
   private readonly audio: AudioFeed
 
   constructor(private readonly options: LiveSessionManagerOptions<G>) {
@@ -170,8 +177,14 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
    * Opens one socket per target. A target without a supplied grant is minted
    * for first; a mint that throws here rejects `start()` — there is no feed
    * to degrade yet. Resolves once every socket has opened, errored or closed.
+   *
+   * A start superseded by a newer `start()` or a `stop()` before its mints
+   * settle resolves without opening anything, whether its mint succeeded or
+   * threw: the newer run owns the sockets, and a stale grant (or a stale
+   * failure) must not replace or tear them down.
    */
   async start(grants: Partial<Record<LangTag, G>> = {}): Promise<void> {
+    const run = (this.run += 1)
     // A restarted manager reconnects again instead of inheriting a spent
     // counter or a cancelled ladder.
     this.phase = 'running'
@@ -181,18 +194,25 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
       this.reconnects.get(target)!.attempts = 0
     }
 
-    const minted = await Promise.all(
-      this.pair.map(async (target) => {
-        const grant = grants[target] ?? (await this.options.mintToken(target))
-        return [target, grant] as const
-      }),
-    )
-    if (this.stopped) return
+    let minted: ReadonlyArray<readonly [LangTag, G]>
+    try {
+      minted = await Promise.all(
+        this.pair.map(async (target) => {
+          const grant = grants[target] ?? (await this.options.mintToken(target))
+          return [target, grant] as const
+        }),
+      )
+    } catch (cause) {
+      if (!this.owns(run)) return
+      throw cause
+    }
+    if (!this.owns(run)) return
     await Promise.all(minted.map(([target, grant]) => this.openSession(target, grant)))
   }
 
   /** Detaches every socket and cancels every pending reconnect. */
   stop(): void {
+    this.run += 1
     this.phase = 'stopped'
     // A pending reconnect must not outlive the operator's stop: a released
     // authority means another publisher may hold the room.
@@ -222,6 +242,11 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
   /** Anything but `running`: no reconnect, rotation or message is acted on. */
   private get stopped(): boolean {
     return this.phase !== 'running'
+  }
+
+  /** `run` is still the live run: running, and not superseded since. */
+  private owns(run: number): boolean {
+    return !this.stopped && run === this.run
   }
 
   /** How many targets currently have an open socket. */
@@ -429,6 +454,7 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
    * an error banner every 4 s for the rest of the session.
    */
   private terminate(): void {
+    this.run += 1
     this.phase = 'moved'
     this.cancelReconnects()
     this.detachSessions()
@@ -443,11 +469,14 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
 
   private async reattach(target: LangTag): Promise<void> {
     if (this.stopped) return
+    // A stop() and a fresh start() can both land while the mint is out; the
+    // grant then belongs to a run that no longer exists.
+    const run = this.run
     try {
       // A fresh mint every time: a client secret is short-lived, and the one
       // the dead session was opened with may have expired.
       const minted = await this.options.mintToken(target)
-      if (this.stopped) return
+      if (!this.owns(run)) return
 
       if (this.options.adoptRenewal(minted) === 'moved') {
         // The room moved on while we were away. Publishing over it is
@@ -458,11 +487,12 @@ export class LiveSessionManager<G extends TokenGrant = TokenGrant> {
       }
 
       await this.openSession(target, minted)
-      if (this.stopped) return
+      if (!this.owns(run)) return
       if (this.isOpen(target)) this.options.onReconnected(target)
       // Not open: the new socket's own `onclose` has already scheduled the
       // next backed-off attempt.
     } catch (cause) {
+      if (!this.owns(run)) return
       // Another publisher holding the room is not a transient fault: retrying
       // mints against their authority up to the ceiling, with an error banner
       // per attempt, while our surviving socket publishes writes the store
