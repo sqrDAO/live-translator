@@ -2,6 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm --prefix examples/memory-host ci && npm --prefix examples/memory-host run build",
   "outputDirectory": "examples/memory-host/dist",
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)README.md' ':(exclude)examples/memory-host/README.md' ':(exclude)test/' ':(exclude)examples/memory-host/test/' ':(exclude).github/' ':(exclude)docs/' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md'",
   "headers": [
     {
       "source": "/fonts/(.*)",
