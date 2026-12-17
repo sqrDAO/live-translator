@@ -153,6 +153,13 @@ export default tseslint.config(
     },
   },
   {
+    // Repo tooling, run by Node.
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      globals: { process: 'readonly', console: 'readonly', URL: 'readonly' },
+    },
+  },
+  {
     rules: {
       // The engine reads optional protocol fields defensively; `_`-prefixed
       // names are the conventional "deliberately unused".

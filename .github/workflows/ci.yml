@@ -21,3 +21,5 @@ jobs:
       # `file:../..` dependency: install, not ci (no portable lockfile).
       - run: npm --prefix examples/memory-host install --no-audit --no-fund
       - run: npm --prefix examples/memory-host run typecheck
+      # The same build Vercel runs for the preview, so a broken build fails here first.
+      - run: npm --prefix examples/memory-host run build

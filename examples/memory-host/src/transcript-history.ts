@@ -29,7 +29,7 @@ function isSession(value: unknown): value is TranscriptSession {
       && validTime(u.startedAt) && validTime(u.updatedAt) && typeof u.final === 'boolean')
 }
 
-export function newestFirst(a: TranscriptSession, b: TranscriptSession): number {
+function newestFirst(a: TranscriptSession, b: TranscriptSession): number {
   return b.startedAt - a.startedAt || a.id.localeCompare(b.id)
 }
 

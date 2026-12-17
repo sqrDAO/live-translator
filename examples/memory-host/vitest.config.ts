@@ -1,7 +1,17 @@
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
-const pkg = (path: string) => fileURLToPath(new URL(`../../src/${path}`, import.meta.url))
+const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+  name: string
+  exports: Record<string, { import: string }>
+}
+
+/** One anchored alias per `package.json#exports` entry, `./dist/*.js` → `src/*.ts`, as in the root config. */
+const sourceAliases = Object.entries(pkg.exports).map(([entry, { import: built }]) => ({
+  find: new RegExp(`^${pkg.name}${entry.slice(1)}$`),
+  replacement: fileURLToPath(new URL(built.replace(/^\.\/dist\//, '../../src/').replace(/\.js$/, '.ts'), import.meta.url)),
+}))
 
 /**
  * The example's own suite, run from this directory (`npm test`, as the README
@@ -14,11 +24,7 @@ const pkg = (path: string) => fileURLToPath(new URL(`../../src/${path}`, import.
  */
 export default defineConfig({
   resolve: {
-    alias: {
-      '@sqrdao/live-translate/server': pkg('server/index.ts'),
-      '@sqrdao/live-translate/lang/en-vi': pkg('lang/en-vi.ts'),
-      '@sqrdao/live-translate': pkg('index.ts'),
-    },
+    alias: sourceAliases,
   },
   test: {
     include: ['test/**/*.test.ts'],
