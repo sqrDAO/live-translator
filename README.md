@@ -243,6 +243,7 @@ See [`LICENSE`](LICENSE).
 
 ```bash
 npm install
+npm --prefix examples/memory-host install   # knip (in verify) checks the example host too
 npm run verify        # lint + typecheck + knip + test + build + API report + package shape
 npm test              # the whole suite: no network, no credentials, no emulator
 npm run api:update    # after an intended public API change: rewrite etc/*.api.md
