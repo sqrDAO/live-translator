@@ -9,19 +9,40 @@
  * Run `npm run build` first. A changed report is the reviewable diff of a
  * public API change; commit it with the change that caused it.
  */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Extractor, ExtractorConfig } from '@microsoft/api-extractor'
 
-const root = new URL('..', import.meta.url).pathname
+// fileURLToPath, not URL.pathname: the latter keeps spaces percent-encoded and
+// yields `/C:/…` on Windows, neither of which API Extractor accepts as a path.
+const root = fileURLToPath(new URL('..', import.meta.url))
+const packageJsonFullPath = fileURLToPath(new URL('../package.json', import.meta.url))
 const local = process.argv.includes('--local')
-const pkg = JSON.parse(readFileSync(new URL('package.json', `file://${root}`), 'utf8'))
+const pkg = JSON.parse(readFileSync(packageJsonFullPath, 'utf8'))
+
+// '.' → live-translate, './lang/en-vi' → live-translate-lang-en-vi
+const reportNameOf = (entry) => [pkg.name.split('/').pop(), ...entry.split('/').slice(1)].join('-')
 
 let failed = false
+
+// A report with no matching export is a removed entry point: a breaking change
+// the per-export loop below would never see.
+const expected = new Set(Object.keys(pkg.exports).map((entry) => `${reportNameOf(entry)}.api.md`))
+const reportsDir = join(root, 'etc')
+for (const file of readdirSync(reportsDir).filter((f) => f.endsWith('.api.md') && !expected.has(f))) {
+  if (local) {
+    rmSync(join(reportsDir, file))
+    console.log(`Removed obsolete report etc/${file}`)
+  } else {
+    failed = true
+    console.error(`etc/${file} has no matching package.json#exports entry (entry point removed?)`)
+  }
+}
+
 for (const [entry, { types }] of Object.entries(pkg.exports)) {
-  // '.' → live-translate, './lang/en-vi' → live-translate-lang-en-vi
-  const reportName = [pkg.name.split('/').pop(), ...entry.split('/').slice(1)].join('-')
+  const reportName = reportNameOf(entry)
   const config = ExtractorConfig.prepare({
     configObject: {
       projectFolder: root,
@@ -40,7 +61,7 @@ for (const [entry, { types }] of Object.entries(pkg.exports)) {
       },
     },
     configObjectFullPath: undefined,
-    packageJsonFullPath: `${root}package.json`,
+    packageJsonFullPath,
   })
   const result = Extractor.invoke(config, { localBuild: local, showVerboseMessages: false })
   if (!result.succeeded) {
