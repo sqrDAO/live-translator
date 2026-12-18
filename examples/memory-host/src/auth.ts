@@ -23,9 +23,9 @@ import {
 } from 'firebase/auth'
 
 /** Where a request stands; `unverified` is an email/password account that has not clicked its link. */
-export type Access = 'approved' | 'pending' | 'denied' | 'unverified'
+type Access = 'approved' | 'pending' | 'denied' | 'unverified'
 
-export interface FirebaseWebConfig {
+interface FirebaseWebConfig {
   apiKey: string
   authDomain: string
   projectId: string
@@ -60,7 +60,7 @@ async function sessionFetch(init?: RequestInit): Promise<Record<string, unknown>
 }
 
 /** Where the signed-in user stands; the first call files their access request. */
-export async function checkAccess(user: User, forceRefresh = false): Promise<AuthState> {
+async function checkAccess(user: User, forceRefresh = false): Promise<AuthState> {
   const body = await sessionFetch({
     method: 'POST',
     headers: { authorization: `Bearer ${await user.getIdToken(forceRefresh)}` },

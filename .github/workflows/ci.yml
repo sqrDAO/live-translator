@@ -15,9 +15,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # `file:../..` dependency: install, not ci (no portable lockfile).
+      # Before verify: knip resolves the example host's binaries from it.
+      - run: npm --prefix examples/memory-host install --no-audit --no-fund
       # No network, no credentials, no emulator: the suite must pass on a
       # runner that has none of them.
       - run: npm run verify
-      # `file:../..` dependency: install, not ci (no portable lockfile).
-      - run: npm --prefix examples/memory-host install --no-audit --no-fund
       - run: npm --prefix examples/memory-host run typecheck
+      # The same build Vercel runs for the preview, so a broken build fails here first.
+      - run: npm --prefix examples/memory-host run build

@@ -9,6 +9,7 @@ import { detectOutputLanguage } from './en-vi.js'
 import type { LangTag, LanguagePack } from './types.js'
 
 export { EN, ZH }
+export type { LangTag, LanguageDetector, LanguageNames, LanguagePack, LanguagePair } from './types.js'
 
 /**
  * Classifies a text as Chinese, English, or neither.

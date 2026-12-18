@@ -1,0 +1,13 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["src/index.ts", "src/server/index.ts", "src/lang/{en-vi,en-zh,vi-zh}.ts", "api/*.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "api/**/*.ts", "test/**/*.ts"]
+    },
+    "examples/memory-host": {
+      "entry": ["src/main.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"]
+    }
+  }
+}

@@ -14,6 +14,7 @@ import type { LangTag, LanguagePack } from './types.js'
 import { VI, VI_FILLERS, VI_LETTERS, isVietnameseSyllable } from './vietnamese.js'
 
 export { EN, VI }
+export type { LangTag, LanguageDetector, LanguageNames, LanguagePack, LanguagePair } from './types.js'
 
 /**
  * Classifies a text as Vietnamese, English, or neither, on proportional
