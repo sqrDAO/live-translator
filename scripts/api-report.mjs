@@ -22,14 +22,24 @@ const packageJsonFullPath = fileURLToPath(new URL('../package.json', import.meta
 const local = process.argv.includes('--local')
 const pkg = JSON.parse(readFileSync(packageJsonFullPath, 'utf8'))
 
-// '.' → live-translate, './lang/en-vi' → live-translate-lang-en-vi
-const reportNameOf = (entry) => [pkg.name.split('/').pop(), ...entry.split('/').slice(1)].join('-')
+// Keep './lang/en-vi' distinct from './lang-en-vi'. Check for collisions
+// (e.g. './lang__en-vi') before --local can remove or overwrite any report.
+const baseName = pkg.name.split('/').pop()
+const expected = new Map()
+for (const entry of Object.keys(pkg.exports)) {
+  const name = entry === '.' ? baseName : `${baseName}-${entry.slice(2).replaceAll('/', '__')}`
+  const file = `${name}.api.md`
+  if (expected.has(file)) {
+    console.error(`Exports ${expected.get(file)} and ${entry} both map to etc/${file}`)
+    process.exit(1)
+  }
+  expected.set(file, entry)
+}
 
 let failed = false
 
 // A report with no matching export is a removed entry point: a breaking change
 // the per-export loop below would never see.
-const expected = new Set(Object.keys(pkg.exports).map((entry) => `${reportNameOf(entry)}.api.md`))
 const reportsDir = join(root, 'etc')
 for (const file of readdirSync(reportsDir).filter((f) => f.endsWith('.api.md') && !expected.has(f))) {
   if (local) {
@@ -41,14 +51,14 @@ for (const file of readdirSync(reportsDir).filter((f) => f.endsWith('.api.md') &
   }
 }
 
-for (const [entry, { types }] of Object.entries(pkg.exports)) {
-  const reportName = reportNameOf(entry)
+for (const [file, entry] of expected) {
+  const { types } = pkg.exports[entry]
   const config = ExtractorConfig.prepare({
     configObject: {
       projectFolder: root,
       mainEntryPointFilePath: `<projectFolder>/${types}`,
       compiler: { tsconfigFilePath: '<projectFolder>/tsconfig.build.json' },
-      apiReport: { enabled: true, reportFileName: `${reportName}.api.md`, reportFolder: '<projectFolder>/etc/', reportTempFolder: join(tmpdir(), 'live-translate-api') },
+      apiReport: { enabled: true, reportFileName: file, reportFolder: '<projectFolder>/etc/', reportTempFolder: join(tmpdir(), 'live-translate-api') },
       docModel: { enabled: false },
       dtsRollup: { enabled: false },
       tsdocMetadata: { enabled: false },
@@ -66,7 +76,7 @@ for (const [entry, { types }] of Object.entries(pkg.exports)) {
   const result = Extractor.invoke(config, { localBuild: local, showVerboseMessages: false })
   if (!result.succeeded) {
     failed = true
-    console.error(`${reportName}: ${result.errorCount} error(s), ${result.warningCount} warning(s)`)
+    console.error(`${file}: ${result.errorCount} error(s), ${result.warningCount} warning(s)`)
   }
 }
 if (failed) {
