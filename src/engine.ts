@@ -243,7 +243,7 @@ type SocketStatus = Extract<FeedStatus, 'live' | 'degraded' | 'unavailable'>
  * because nothing re-derived after a socket-quiet recovery, and the 4 s
  * heartbeat then republished `degraded` while every write was landing.
  */
-export type EngineLifecycle =
+type EngineLifecycle =
   | { phase: 'idle'; status: 'idle' }
   | { phase: 'starting'; status: 'connecting' | SocketStatus; writeFailing: boolean }
   | { phase: 'running'; status: SocketStatus; writeFailing: boolean }
@@ -251,7 +251,8 @@ export type EngineLifecycle =
   | { phase: 'stopped'; status: 'closed' }
   | { phase: 'moved'; status: 'unavailable' }
 
-export type EnginePhase = EngineLifecycle['phase']
+/** `currentPhase`; the getter's return type keeps this in step with `EngineLifecycle`. */
+export type EnginePhase = 'idle' | 'starting' | 'running' | 'stopping' | 'stopped' | 'moved'
 
 export class LiveTranslateEngine<G extends TokenGrant = TokenGrant> {
   private readonly pair: LanguagePack['pair']

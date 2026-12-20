@@ -315,15 +315,6 @@ export class AudioCapture {
   }
 }
 
-/** Releases a capture that a superseded UI start no longer owns. */
-export async function stopSupersededCapture(
-  capture: Pick<AudioCapture, 'stop'>,
-  currentCapture: Pick<AudioCapture, 'stop'> | null,
-): Promise<void> {
-  if (capture === currentCapture) return
-  await capture.stop()
-}
-
 interface MicrophoneRequest {
   stream: MediaStream
   /**

@@ -4,19 +4,16 @@
  * Construct a `LiveTranslateEngine` with a `LanguagePack`, a `CaptionSink`
  * and a `mintToken`; call `unlockAudioSync()` inside the user's tap and then
  * `start()`. See README.md for the host contract.
+ *
+ * This file is the public API, and `etc/live-translate.api.md` is its
+ * reviewed snapshot. Export only what a host calls, implements or receives:
+ * the engine, the three ports, the two optional seams and the payload types
+ * of their callbacks. Merge, coordination, reconnect, PCM and tuning
+ * constants are internal; tests import them from their own modules.
  */
 
 export {
   LiveTranslateEngine,
-  HEARTBEAT_INTERVAL_MS,
-  IDLE_FINALIZE_MS,
-  IDLE_POLL_INTERVAL_MS,
-  MAX_UTTERANCE_MS,
-  MAX_UTTERANCE_SENTENCES,
-  PARTIAL_SEGMENT_INTERVAL_MS,
-  SPEECH_RUN_GAP_MS,
-  STATE_WRITE_INTERVAL_MS,
-  type EngineLifecycle,
   type EngineOptions,
   type EnginePhase,
   type EngineStartOptions,
@@ -26,7 +23,6 @@ export {
 
 export {
   PublicationMovedError,
-  isPublicationMoved,
   type CaptionSink,
   type FeedDeathReason,
   type FeedStatus,
@@ -35,82 +31,17 @@ export {
   type TokenGrant,
 } from './sink.js'
 
-export {
-  assertLanguagePair,
-  otherOf,
-  type LangTag,
-  type LanguageDetector,
-  type LanguageNames,
-  type LanguagePack,
-  type LanguagePair,
-} from './lang/types.js'
+export type { LangTag, LanguageDetector, LanguageNames, LanguagePack, LanguagePair } from './lang/types.js'
+
+export { DEFAULT_DEVICE_STORAGE_KEY, type CaptureDiagnostics } from './audio/capture.js'
+export type { AudioFeed } from './audio/track-feed.js'
 
 export {
-  AudioCapture,
-  DEFAULT_DEVICE_STORAGE_KEY,
-  stopSupersededCapture,
-  type CaptureDiagnostics,
-  type CaptureOptions,
-} from './audio/capture.js'
-export {
-  CHUNK_MS,
-  ChunkAccumulator,
-  SAMPLES_PER_CHUNK,
-  StreamingResampler,
-  TARGET_SAMPLE_RATE,
-  VAD_DEFAULTS,
-  VoiceActivityDetector,
-  floatToPcm16,
-  pcm16ToBase64,
-} from './audio/pcm.js'
-export { WORKLET_NAME, WORKLET_SOURCE } from './audio/worklet.js'
-
-export { PcmTrackFeed, decodePcm16, type AudioFeed } from './audio/track-feed.js'
-
-export {
-  DEFAULT_TRANSCRIPTION_MODEL,
-  TURN_SILENCE_MS,
-  assertModelConfigured,
-  buildLiveSessionConfig,
-  type LiveSessionConfigInput,
-} from './openai/config.js'
-export { parseLiveMessage, type ParsedLiveMessage, type TranscriptMessage } from './openai/frames.js'
-
-export {
-  EVENTS_CHANNEL,
-  TRANSLATION_CALLS_ENDPOINT,
-  WebRtcTranslationChannel,
   createWebRtcChannel,
   type CreateRealtimeChannel,
   type RealtimeChannel,
   type RealtimeChannelInput,
 } from './session/webrtc.js'
 
-export {
-  LiveSessionManager,
-  RECONNECT_BASE_DELAY_MS,
-  RECONNECT_MAX_ATTEMPTS,
-  type LiveSessionManagerOptions,
-  type SessionErrorInfo,
-  type SessionManagerPhase,
-  type SocketCloseInfo,
-} from './session/live-session.js'
-
-export {
-  TargetTurnCoordinator,
-  type TargetTurnCoordinatorOptions,
-  type TurnMessage,
-  type TurnPublication,
-} from './transcript/coordinator.js'
-export { LatencyTracker, type LatencySnapshot } from './transcript/latency.js'
-export {
-  UtteranceMerger,
-  countSentences,
-  inferSourceLanguage,
-  type IncomingFragment,
-  type MergedUtterance,
-  type UtteranceMergerOptions,
-} from './transcript/merge.js'
-export { PublicationOutbox, type PublicationOutboxOptions } from './transcript/outbox.js'
-export { collapseStutter } from './transcript/stutter.js'
-export { WriteThrottle, type ThrottleOptions } from './transcript/throttle.js'
+export type { SessionErrorInfo, SocketCloseInfo } from './session/live-session.js'
+export type { LatencySnapshot } from './transcript/latency.js'

@@ -34,7 +34,7 @@ export function resolveTheme(stored: Theme | null, prefersLight: boolean): Theme
   return stored ?? (prefersLight ? 'light' : 'dark')
 }
 
-export function applyTheme(theme: Theme, root: HTMLElement = document.documentElement): void {
+function applyTheme(theme: Theme, root: HTMLElement = document.documentElement): void {
   if (theme === 'light') root.dataset.theme = 'light'
   else delete root.dataset.theme
   // Browser chrome follows the canvas, read from the token so it tracks the brand.
@@ -54,10 +54,6 @@ export function nextChoice(choice: ThemeChoice, prefersLight: boolean): ThemeCho
 }
 
 const LABEL: Record<'system' | Theme, string> = { system: 'system', light: 'light', dark: 'dark' }
-
-export function currentTheme(root: HTMLElement = document.documentElement): Theme {
-  return root.dataset.theme === 'light' ? 'light' : 'dark'
-}
 
 /**
  * Wires the theme button. `data-choice` (system / light / dark) drives the

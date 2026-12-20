@@ -243,9 +243,17 @@ See [`LICENSE`](LICENSE).
 
 ```bash
 npm install
-npm run verify        # lint + typecheck + test + build
+npm --prefix examples/memory-host install   # knip (in verify) checks the example host too
+npm run verify        # lint + typecheck + knip + test + build + API report + package shape
 npm test              # the whole suite: no network, no credentials, no emulator
+npm run api:update    # after an intended public API change: rewrite etc/*.api.md
 ```
+
+The public API is what `src/index.ts`, `src/server/index.ts` and the
+`src/lang/*` packs export, snapshotted per entry point in `etc/*.api.md`
+(API Extractor). `verify` fails when a snapshot differs, so an API change
+lands as a reviewed diff of those files. It also runs `knip` (unused exports,
+files and dependencies) and `publint` plus `attw` over the packed package.
 
 The suite includes property-based tests (`fast-check`, dev-only): the
 reconnect ladder against a model (`test/session-ladder.property.test.ts`),

@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi as vitest } from 'vitest'
 
-import { IDLE_FINALIZE_MS, IDLE_POLL_INTERVAL_MS, LiveTranslateEngine, type AudioFeed, type TokenGrant } from '@sqrdao/live-translate'
+import { LiveTranslateEngine, type AudioFeed, type TokenGrant } from '@sqrdao/live-translate'
 import { enVi } from '@sqrdao/live-translate/lang/en-vi'
 
 import { MemorySink } from '../src/memory-sink'
@@ -99,7 +99,9 @@ describe('the memory host, end to end, with no credential', () => {
     en.receive(frame('Hello'))
     await flush()
     // No turn-complete event in this protocol: the turn ends by going idle.
-    await vitest.advanceTimersByTimeAsync(IDLE_FINALIZE_MS + IDLE_POLL_INTERVAL_MS)
+    // The idle threshold is internal (1.5 s, checked every 0.25 s); a host
+    // only knows it is well under the 10 s utterance cap, so wait 5 s.
+    await vitest.advanceTimersByTimeAsync(5_000)
     await flush()
 
     const stored = [...sink.utterances.values()]

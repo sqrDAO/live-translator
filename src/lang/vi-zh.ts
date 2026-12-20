@@ -10,6 +10,7 @@ import type { LangTag, LanguagePack } from './types.js'
 import { VI, VI_FILLERS, VI_LETTERS } from './vietnamese.js'
 
 export { VI, ZH }
+export type { LangTag, LanguageDetector, LanguageNames, LanguagePack, LanguagePair } from './types.js'
 
 /**
  * Classifies a text as Chinese, Vietnamese, or neither.

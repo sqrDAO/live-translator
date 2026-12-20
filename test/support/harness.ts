@@ -158,7 +158,7 @@ export interface Harness {
 }
 
 /** A `mintToken` that returns a distinct token per call, recording targets. */
-export function recordingMint(sessionConfig: Record<string, unknown> = {}): MintToken & { calls: string[] } {
+function recordingMint(sessionConfig: Record<string, unknown> = {}): MintToken & { calls: string[] } {
   const calls: string[] = []
   const mint: MintToken & { calls: string[] } = Object.assign(
     async (target: string): Promise<TokenGrant> => {

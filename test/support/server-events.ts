@@ -27,7 +27,7 @@ const EventId = v.pipe(v.string(), v.minLength(1))
  * The session object `session.created` / `session.updated` carry. Only the
  * fields the reference documents as always present; the rest stay loose.
  */
-export const TranslationSession = v.looseObject({
+const TranslationSession = v.looseObject({
   id: v.pipe(v.string(), v.minLength(1)),
   type: v.pipe(v.string(), v.minLength(1)),
   model: v.pipe(v.string(), v.minLength(1)),
@@ -53,15 +53,15 @@ const sessionLifecycle = <T extends string>(type: T) =>
     session: TranslationSession,
   })
 
-export const SessionCreated = sessionLifecycle('session.created')
-export const SessionUpdated = sessionLifecycle('session.updated')
+const SessionCreated = sessionLifecycle('session.created')
+const SessionUpdated = sessionLifecycle('session.updated')
 
-export const SessionClosed = v.looseObject({
+const SessionClosed = v.looseObject({
   type: v.literal('session.closed'),
   event_id: EventId,
 })
 
-export const ErrorEvent = v.looseObject({
+const ErrorEvent = v.looseObject({
   type: v.literal('error'),
   event_id: EventId,
   error: v.looseObject({
@@ -91,7 +91,7 @@ export const SERVER_EVENT_TYPES = ServerEvent.options.map((option) => option.ent
 // Arbitraries: schema-conforming events for property tests.
 // ---------------------------------------------------------------------------
 
-export const eventId = fc.string({ minLength: 1, maxLength: 12 }).map((s) => `event_${s}`)
+const eventId = fc.string({ minLength: 1, maxLength: 12 }).map((s) => `event_${s}`)
 
 /** A session object carrying every field the reference requires. */
 export function translationSession(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -106,7 +106,7 @@ export function translationSession(overrides: Record<string, unknown> = {}): Rec
 }
 
 /** Delta text, including the empty string and leading/trailing spaces. */
-export const deltaText = fc.oneof(
+const deltaText = fc.oneof(
   fc.string({ maxLength: 24 }),
   fc.constantFrom('', ' ', ' buổi sáng', 'Hello,', ' 你好'),
 )
